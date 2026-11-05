@@ -7,6 +7,7 @@ use App\Models\Inventario;
 use App\Models\MovimientoInventario;
 use App\Models\SolicitudInsumoOt;
 use App\Models\Tecnico;
+use App\Models\UnidadMedida;
 use App\Models\User;
 use App\Services\OrdenTrabajo\CosteoOtService;
 use App\Services\OrdenTrabajo\OrdenTrabajoService;
@@ -119,6 +120,41 @@ class SolicitudInsumoOtTest extends TestCase
 
         $costeo = app(CosteoOtService::class)->calcular($ot->fresh());
         $this->assertEqualsWithDelta(15000, $costeo['repuestos'], 0.01); // 3 uds. × $5.000 reales
+    }
+
+    /**
+     * KPI de usabilidad del almacén: un insumo medido en galones debe poder
+     * entregarse en fracciones (3/4 = 0.75), descontando exactamente eso del
+     * stock, y el evento de bodega debe mostrar la unidad real (gal), no "uds.".
+     */
+    public function test_entregar_una_cantidad_fraccionaria_descuenta_exactamente_esa_fraccion(): void
+    {
+        $galon = UnidadMedida::factory()->create(['nombre' => 'Galón demo', 'abreviatura' => 'gal', 'fraccionable' => true]);
+        $ot = $this->crearOt(tareas: 1);
+        $tecnico = Tecnico::factory()->conSueldo()->create();
+        $item = Inventario::factory()->create(['tipo' => 'consumible', 'stock_actual' => 7, 'unidad_medida_id' => $galon->id]);
+
+        app(OrdenTrabajoService::class)->agregarTarea($ot, $this->jefeDeTaller(), [
+            'descripcion' => 'Pintura de estructura',
+            'tecnico_id' => $tecnico->id,
+            'insumo_id' => $item->id,
+            'cantidad_insumo' => 0.75,
+        ]);
+        $solicitud = SolicitudInsumoOt::where('ot_id', $ot->id)->firstOrFail();
+
+        Volt::actingAs($this->almacenista())
+            ->test('inventario.solicitudes-ot')
+            ->call('entregar', $solicitud->id)
+            ->assertHasNoErrors();
+
+        $this->assertEquals(6.25, (float) $item->fresh()->stock_actual);
+
+        $movimiento = MovimientoInventario::where('origen', 'ot')->firstOrFail();
+        $this->assertEquals(0.75, (float) $movimiento->cantidad);
+
+        $evento = $ot->eventos()->where('tipo', 'insumo_entregado')->latest('id')->first();
+        $this->assertStringContainsString('0.75 gal', $evento->descripcion);
+        $this->assertStringNotContainsString('uds.', $evento->descripcion);
     }
 
     public function test_el_tecnico_no_puede_abrir_la_pantalla(): void

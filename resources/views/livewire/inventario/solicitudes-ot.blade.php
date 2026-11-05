@@ -34,7 +34,7 @@ new #[Layout('components.layout', ['title' => 'Insumos para OT'])] class extends
     public function with(): array
     {
         $q = SolicitudInsumoOt::query()
-            ->with(['ordenTrabajo:id,numero_ot,cliente_id', 'ordenTrabajo.cliente:id,nombre', 'tarea:id,descripcion,tecnico_id', 'tarea.tecnico.usuario:id,name', 'entregadoATecnico.usuario:id,name', 'inventario:id,nombre,codigo,tipo,stock_actual', 'movimiento:id'])
+            ->with(['ordenTrabajo:id,numero_ot,cliente_id', 'ordenTrabajo.cliente:id,nombre', 'tarea:id,descripcion,tecnico_id', 'tarea.tecnico.usuario:id,name', 'entregadoATecnico.usuario:id,name', 'inventario:id,nombre,codigo,tipo,stock_actual,unidad_medida_id', 'inventario.unidadMedida:id,abreviatura', 'movimiento:id'])
             ->when($this->estado !== 'todas', fn ($q) => $q->where('estado', $this->estado))
             ->latest('id');
 
@@ -131,11 +131,11 @@ new #[Layout('components.layout', ['title' => 'Insumos para OT'])] class extends
                         <td class="px-4 py-3 max-w-[16rem] text-slate-500 dark:text-slate-400">{{ $s->tarea?->descripcion }}</td>
                         <td class="px-4 py-3 whitespace-nowrap">{{ $s->entregadoATecnico?->usuario?->name ?? $s->tarea?->tecnico?->usuario?->name ?? '—' }}</td>
                         <td class="px-4 py-3">{{ $s->inventario?->nombre }} <span class="text-xs text-slate-400">({{ $s->inventario?->codigo }})</span></td>
-                        <td class="px-4 py-3 text-right">{{ $nfmt($s->cantidad) }}</td>
+                        <td class="px-4 py-3 text-right">{{ $nfmt($s->cantidad) }} {{ $s->inventario?->unidadMedida?->abreviatura }}</td>
                         <td class="px-4 py-3 text-right {{ $falta ? 'text-brand-red font-semibold' : '' }}">
-                            {{ $nfmt($s->inventario?->stock_actual ?? 0) }}
+                            {{ $nfmt($s->inventario?->stock_actual ?? 0) }} {{ $s->inventario?->unidadMedida?->abreviatura }}
                             @if ($disp !== null)
-                                <div class="text-[10px] font-normal {{ $disp < (float) $s->cantidad ? 'text-brand-red' : 'text-slate-400' }}">disp. {{ $nfmt($disp) }}</div>
+                                <div class="text-[10px] font-normal {{ $disp < (float) $s->cantidad ? 'text-brand-red' : 'text-slate-400' }}">disp. {{ $nfmt($disp) }} {{ $s->inventario?->unidadMedida?->abreviatura }}</div>
                             @endif
                         </td>
                         <td class="px-4 py-3">
@@ -163,7 +163,7 @@ new #[Layout('components.layout', ['title' => 'Insumos para OT'])] class extends
                                         <button type="button"
                                                 x-on:click="Notify.confirmDanger({
                                                     title: '¿Entregar el insumo?',
-                                                    text: {{ Js::from('Se descontarán '.$nfmt($s->cantidad).' uds. de «'.$s->inventario?->nombre.'» del stock. Esta acción no se puede deshacer.') }},
+                                                    text: {{ Js::from('Se descontarán '.$nfmt($s->cantidad).' '.($s->inventario?->unidadMedida?->abreviatura ?: 'uds.').' de «'.$s->inventario?->nombre.'» del stock. Esta acción no se puede deshacer.') }},
                                                     confirmButtonText: 'Sí, entregar',
                                                 }).then((ok) => ok && $wire.entregar({{ $s->id }}))"
                                                 class="text-[12px] font-semibold px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700">Entregar</button>
@@ -207,10 +207,10 @@ new #[Layout('components.layout', ['title' => 'Insumos para OT'])] class extends
                 <div class="text-slate-500 dark:text-slate-400">Entregar a: {{ $s->entregadoATecnico?->usuario?->name ?? $s->tarea?->tecnico?->usuario?->name ?? '—' }}</div>
                 <div>
                     {{ $s->inventario?->nombre }} <span class="text-xs text-slate-400">({{ $s->inventario?->codigo }})</span>
-                    — solicitado {{ $nfmt($s->cantidad) }},
-                    <span class="{{ $falta ? 'text-brand-red font-semibold' : '' }}">stock {{ $nfmt($s->inventario?->stock_actual ?? 0) }}</span>
+                    — solicitado {{ $nfmt($s->cantidad) }} {{ $s->inventario?->unidadMedida?->abreviatura }},
+                    <span class="{{ $falta ? 'text-brand-red font-semibold' : '' }}">stock {{ $nfmt($s->inventario?->stock_actual ?? 0) }} {{ $s->inventario?->unidadMedida?->abreviatura }}</span>
                     @if ($disp !== null)
-                        <span class="{{ $disp < (float) $s->cantidad ? 'text-brand-red' : 'text-slate-400' }}">(disp. {{ $nfmt($disp) }})</span>
+                        <span class="{{ $disp < (float) $s->cantidad ? 'text-brand-red' : 'text-slate-400' }}">(disp. {{ $nfmt($disp) }} {{ $s->inventario?->unidadMedida?->abreviatura }})</span>
                     @endif
                 </div>
                 @if ($s->estado === 'rechazada' && $s->motivo_rechazo)
@@ -232,7 +232,7 @@ new #[Layout('components.layout', ['title' => 'Insumos para OT'])] class extends
                             <button type="button"
                                     x-on:click="Notify.confirmDanger({
                                         title: '¿Entregar el insumo?',
-                                        text: {{ Js::from('Se descontarán '.$nfmt($s->cantidad).' uds. de «'.$s->inventario?->nombre.'» del stock. Esta acción no se puede deshacer.') }},
+                                        text: {{ Js::from('Se descontarán '.$nfmt($s->cantidad).' '.($s->inventario?->unidadMedida?->abreviatura ?: 'uds.').' de «'.$s->inventario?->nombre.'» del stock. Esta acción no se puede deshacer.') }},
                                         confirmButtonText: 'Sí, entregar',
                                     }).then((ok) => ok && $wire.entregar({{ $s->id }}))"
                                     class="text-[12px] font-semibold px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700">Entregar</button>

@@ -99,7 +99,7 @@ new #[Layout('components.layout', ['title' => 'Orden de trabajo'])] class extend
         $this->ot->load([
             'cliente', 'equipo', 'prioridad', 'estado', 'creadoPor',
             'tareas' => fn ($q) => $q->orderBy('orden')->orderBy('id'),
-            'tareas.tecnico.usuario', 'tareas.insumos.inventario', 'tareas.insumos.solicitud', 'tareas.solicitudesInsumo', 'tareas.prerrequisitos', 'tareas.evidencias',
+            'tareas.tecnico.usuario', 'tareas.insumos.inventario.unidadMedida', 'tareas.insumos.solicitud', 'tareas.solicitudesInsumo', 'tareas.prerrequisitos', 'tareas.evidencias',
             'tareas.variablesTecnicas.registradoPor', 'tareas.checklistTecnico',
             'evidencias.subidaPor', 'checklist', 'eventos.usuario',
             'manoObraContratistas.contratista',
@@ -113,12 +113,18 @@ new #[Layout('components.layout', ['title' => 'Orden de trabajo'])] class extend
         return [
             'prioridades' => Prioridad::orderBy('nivel')->get(['id', 'nombre']),
             'insumos' => Inventario::activos()->where('tipo', 'consumible')->orderBy('nombre')
-                ->get(['id', 'nombre', 'codigo', 'stock_actual'])
+                ->with(['unidadMedida:id,abreviatura,fraccionable,paso,unidad_alterna_id,factor_alterna', 'unidadMedida.unidadAlterna:id,abreviatura'])
+                ->get(['id', 'nombre', 'codigo', 'stock_actual', 'unidad_medida_id'])
                 ->map(fn (Inventario $i) => [
                     'id' => $i->id,
                     'nombre' => $i->nombre,
                     'codigo' => $i->codigo,
                     'disponible' => (float) $i->stock_actual - (float) ($comprometido[$i->id] ?? 0),
+                    'unidad_abrev' => $i->unidadMedida?->abreviatura,
+                    'fraccionable' => (bool) $i->unidadMedida?->fraccionable,
+                    'paso' => (float) ($i->unidadMedida?->paso ?? 1),
+                    'unidad_alterna_abrev' => $i->unidadMedida?->unidadAlterna?->abreviatura,
+                    'factor_alterna' => $i->unidadMedida?->factor_alterna ? (float) $i->unidadMedida->factor_alterna : null,
                 ]),
             'tecnicos' => Tecnico::disponibles()->with('usuario:id,name')->get()
                 ->map(fn (Tecnico $t) => ['id' => $t->id, 'nombre' => $t->usuario?->name ?? 'Técnico #'.$t->id]),
@@ -843,11 +849,19 @@ new #[Layout('components.layout', ['title' => 'Orden de trabajo'])] class extend
                                     <button type="button" wire:click="agregarInsumoForm" class="text-[11px] font-semibold text-brand-blue hover:underline">+ Agregar insumo</button>
                                 </div>
                                 @foreach (($tareaForm['insumos'] ?? []) as $li => $linea)
-                                    <div wire:key="tf-ins-{{ $li }}" class="grid grid-cols-[1fr_7rem_auto] gap-2 items-start">
-                                        <x-select wire:model="tareaForm.insumos.{{ $li }}.inventario_id" :reset-key="'tf-ins-'.($editandoTareaId ?? 'new').'-'.$li">
-                                            @foreach ($insumos as $ins)<option value="{{ $ins['id'] }}">{{ $ins['nombre'] }} — disp. {{ $nfmt($ins['disponible']) }}</option>@endforeach
+                                    @php $insSel = $insumos->firstWhere('id', (int) ($linea['inventario_id'] ?? 0)); @endphp
+                                    <div wire:key="tf-ins-{{ $li }}" class="grid grid-cols-[1fr_11rem_auto] gap-2 items-start">
+                                        <x-select wire:model.live="tareaForm.insumos.{{ $li }}.inventario_id" :reset-key="'tf-ins-'.($editandoTareaId ?? 'new').'-'.$li">
+                                            @foreach ($insumos as $ins)<option value="{{ $ins['id'] }}">{{ $ins['nombre'] }} — disp. {{ $nfmt($ins['disponible']) }} {{ $ins['unidad_abrev'] }}</option>@endforeach
                                         </x-select>
-                                        <x-input type="number" step="0.01" min="0.01" placeholder="Cantidad" wire:model="tareaForm.insumos.{{ $li }}.cantidad" />
+                                        <x-input-cantidad-insumo wire-model="tareaForm.insumos.{{ $li }}.cantidad"
+                                            :fraccionable="(bool) ($insSel['fraccionable'] ?? false)"
+                                            :paso="$insSel['paso'] ?? 0.25"
+                                            :unidad="$insSel['unidad_abrev'] ?? null"
+                                            :unidad-alterna="$insSel['unidad_alterna_abrev'] ?? null"
+                                            :factor-alterna="$insSel['factor_alterna'] ?? null"
+                                            :disponible="$insSel['disponible'] ?? null"
+                                            :reset-key="'tf-cant-'.($linea['inventario_id'] ?? 'x').'-'.$li" />
                                         <button type="button" wire:click="quitarInsumoForm({{ $li }})" class="h-10 px-2 text-slate-400 hover:text-brand-red text-sm">✕</button>
                                         @error('tareaForm.insumos.'.$li.'.inventario_id') <p class="col-span-3 text-xs text-brand-red">{{ $message }}</p> @enderror
                                         @error('tareaForm.insumos.'.$li.'.cantidad') <p class="col-span-3 text-xs text-brand-red">{{ $message }}</p> @enderror
@@ -922,7 +936,7 @@ new #[Layout('components.layout', ['title' => 'Orden de trabajo'])] class extend
                                 <p class="text-[11px] flex items-start gap-1
                                     {{ $sol?->estado === 'entregada' ? 'text-emerald-600 dark:text-emerald-400' : ($sol && in_array($sol->estado, ['rechazada','cancelada'], true) ? 'text-brand-red' : 'text-amber-600 dark:text-amber-400') }}">
                                     <span class="font-semibold">{{ $linea->inventario?->nombre }}</span>
-                                    <span>({{ $nfmt($linea->cantidad) }})</span>
+                                    <span>({{ $nfmt($linea->cantidad) }} {{ $linea->inventario?->unidadMedida?->abreviatura }})</span>
                                     @if ($sol)
                                         —
                                         @if ($sol->estado === 'entregada') entregado por Bodega
@@ -1326,7 +1340,7 @@ new #[Layout('components.layout', ['title' => 'Orden de trabajo'])] class extend
                                 @php $sol = $linea->solicitud; @endphp
                                 <tr wire:key="ot-ins-{{ $linea->id }}" class="border-b border-slate-50 dark:border-slate-800/60 last:border-0">
                                     <td class="py-1.5 pr-2">{{ $linea->inventario?->nombre }}</td>
-                                    <td class="py-1.5 pr-2 text-right tabular-nums">{{ $nfmt($linea->cantidad) }}</td>
+                                    <td class="py-1.5 pr-2 text-right tabular-nums">{{ $nfmt($linea->cantidad) }} {{ $linea->inventario?->unidadMedida?->abreviatura }}</td>
                                     <td class="py-1.5 text-right">
                                         <span class="font-semibold {{ $sol?->estado === 'entregada' ? 'text-emerald-600 dark:text-emerald-400' : ($sol && in_array($sol->estado, ['rechazada','cancelada'], true) ? 'text-brand-red' : 'text-amber-600 dark:text-amber-400') }}">
                                             {{ $sol?->estado ?? 'sin solicitud' }}

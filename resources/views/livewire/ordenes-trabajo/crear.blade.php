@@ -101,7 +101,7 @@ new #[Layout('components.layout', ['title' => 'Nueva orden de trabajo'])] class 
      * Consumibles activos con su disponible real (stock − comprometido en solicitudes
      * de insumo de OT sin despachar). Phase 11 / D1.
      *
-     * @return \Illuminate\Support\Collection<int, array{id:int, nombre:string, codigo:string, disponible:float}>
+     * @return \Illuminate\Support\Collection<int, array{id:int, nombre:string, codigo:string, disponible:float, unidad_abrev:?string, fraccionable:bool, paso:float}>
      */
     private function insumosDisponibles(): \Illuminate\Support\Collection
     {
@@ -111,12 +111,18 @@ new #[Layout('components.layout', ['title' => 'Nueva orden de trabajo'])] class 
             ->pluck('total', 'inventario_id');
 
         return Inventario::activos()->where('tipo', 'consumible')->orderBy('nombre')
-            ->get(['id', 'nombre', 'codigo', 'stock_actual'])
+            ->with(['unidadMedida:id,abreviatura,fraccionable,paso,unidad_alterna_id,factor_alterna', 'unidadMedida.unidadAlterna:id,abreviatura'])
+            ->get(['id', 'nombre', 'codigo', 'stock_actual', 'unidad_medida_id'])
             ->map(fn (Inventario $i) => [
                 'id' => $i->id,
                 'nombre' => $i->nombre,
                 'codigo' => $i->codigo,
                 'disponible' => (float) $i->stock_actual - (float) ($comprometido[$i->id] ?? 0),
+                'unidad_abrev' => $i->unidadMedida?->abreviatura,
+                'fraccionable' => (bool) $i->unidadMedida?->fraccionable,
+                'paso' => (float) ($i->unidadMedida?->paso ?? 1),
+                'unidad_alterna_abrev' => $i->unidadMedida?->unidadAlterna?->abreviatura,
+                'factor_alterna' => $i->unidadMedida?->factor_alterna ? (float) $i->unidadMedida->factor_alterna : null,
             ]);
     }
 
@@ -505,13 +511,21 @@ new #[Layout('components.layout', ['title' => 'Nueva orden de trabajo'])] class 
                                 </button>
                             </div>
                             @forelse ($tarea['insumos'] ?? [] as $li => $linea)
-                                <div wire:key="{{ ($tarea['uid'] ?? $i).'-ins-'.$li }}" class="grid grid-cols-[1fr_6rem_auto] gap-2 items-start">
-                                    <x-select wire:model="tareas.{{ $i }}.insumos.{{ $li }}.inventario_id" :reset-key="'ins-'.($tarea['uid'] ?? $i).'-'.$li">
+                                @php $insSel = $insumos->firstWhere('id', (int) ($linea['inventario_id'] ?? 0)); @endphp
+                                <div wire:key="{{ ($tarea['uid'] ?? $i).'-ins-'.$li }}" class="grid grid-cols-[1fr_11rem_auto] gap-2 items-start">
+                                    <x-select wire:model.live="tareas.{{ $i }}.insumos.{{ $li }}.inventario_id" :reset-key="'ins-'.($tarea['uid'] ?? $i).'-'.$li">
                                         @foreach ($insumos as $ins)
-                                            <option value="{{ $ins['id'] }}">{{ $ins['nombre'] }} · disp. {{ rtrim(rtrim(number_format((float) $ins['disponible'], 2), '0'), '.') }}</option>
+                                            <option value="{{ $ins['id'] }}">{{ $ins['nombre'] }} · disp. {{ rtrim(rtrim(number_format((float) $ins['disponible'], 2), '0'), '.') }} {{ $ins['unidad_abrev'] }}</option>
                                         @endforeach
                                     </x-select>
-                                    <x-input type="number" step="0.01" min="0.01" placeholder="Cant." wire:model="tareas.{{ $i }}.insumos.{{ $li }}.cantidad" />
+                                    <x-input-cantidad-insumo wire-model="tareas.{{ $i }}.insumos.{{ $li }}.cantidad"
+                                        :fraccionable="(bool) ($insSel['fraccionable'] ?? false)"
+                                        :paso="$insSel['paso'] ?? 0.25"
+                                        :unidad="$insSel['unidad_abrev'] ?? null"
+                                        :unidad-alterna="$insSel['unidad_alterna_abrev'] ?? null"
+                                        :factor-alterna="$insSel['factor_alterna'] ?? null"
+                                        :disponible="$insSel['disponible'] ?? null"
+                                        :reset-key="'cant-'.($linea['inventario_id'] ?? 'x').'-'.($tarea['uid'] ?? $i).'-'.$li" />
                                     <button type="button" wire:click="quitarInsumo({{ $i }}, {{ $li }})" class="h-10 w-9 shrink-0 text-slate-400 hover:text-brand-red text-sm">✕</button>
                                     @error('tareas.'.$i.'.insumos.'.$li.'.inventario_id') <p class="col-span-3 text-xs text-brand-red">{{ $message }}</p> @enderror
                                     @error('tareas.'.$i.'.insumos.'.$li.'.cantidad') <p class="col-span-3 text-xs text-brand-red">{{ $message }}</p> @enderror

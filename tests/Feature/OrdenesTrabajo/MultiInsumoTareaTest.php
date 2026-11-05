@@ -5,6 +5,7 @@ namespace Tests\Feature\OrdenesTrabajo;
 use App\Models\Inventario;
 use App\Models\SolicitudInsumoOt;
 use App\Models\Tecnico;
+use App\Models\UnidadMedida;
 use App\Services\OrdenTrabajo\CosteoOtService;
 use App\Services\OrdenTrabajo\OrdenTrabajoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -170,6 +171,29 @@ class MultiInsumoTareaTest extends TestCase
         } finally {
             $this->assertEquals(3, (float) $tarea->fresh()->insumos()->value('cantidad'));
         }
+    }
+
+    /**
+     * KPI de usabilidad del almacén: insumos medidos en una unidad fraccionable
+     * (gal, lt, m, kg) deben poder pedirse en fracciones comunes como 3/4 (0.75),
+     * no solo en enteros.
+     */
+    public function test_se_puede_registrar_una_cantidad_fraccionaria_de_insumo_fraccionable(): void
+    {
+        $ot = $this->crearOt(tareas: 1);
+        $tecnico = Tecnico::factory()->conSueldo()->create();
+        $galon = UnidadMedida::factory()->create(['nombre' => 'Galón demo', 'abreviatura' => 'gal', 'fraccionable' => true]);
+        $item = Inventario::factory()->create(['tipo' => 'consumible', 'stock_actual' => 7, 'unidad_medida_id' => $galon->id]);
+
+        app(OrdenTrabajoService::class)->agregarTarea($ot, $this->jefeDeTaller(), [
+            'descripcion' => 'Pintura',
+            'tecnico_id' => $tecnico->id,
+            'insumos' => [['inventario_id' => $item->id, 'cantidad' => 0.75]],
+        ]);
+        $tarea = $ot->tareas()->latest('id')->first();
+
+        $this->assertSame('0.75', $tarea->insumos->first()->cantidad);
+        $this->assertSame('0.75', SolicitudInsumoOt::where('detalle_ot_id', $tarea->id)->value('cantidad'));
     }
 
     public function test_el_costeo_ignora_las_lineas_rechazadas_o_canceladas(): void

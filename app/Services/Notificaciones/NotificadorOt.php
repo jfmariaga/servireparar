@@ -49,10 +49,10 @@ class NotificadorOt
      */
     public function solicitudInsumoReactivada(SolicitudInsumoOt $s): void
     {
-        $s->loadMissing('tarea', 'ordenTrabajo', 'inventario');
+        $s->loadMissing('tarea', 'ordenTrabajo', 'inventario.unidadMedida');
         $this->aRoles([RolPrioridad::Almacenista->value], new OtNotificacion(
             'Solicitud de insumo reactivada',
-            "La OT {$s->ordenTrabajo?->numero_ot} volvió a pedir {$this->nfmt($s->cantidad)} de {$s->inventario?->nombre} (antes rechazado) para «{$s->tarea?->descripcion}».",
+            "La OT {$s->ordenTrabajo?->numero_ot} volvió a pedir {$this->nfmt($s->cantidad)} {$this->unidadAbrev($s->inventario)} de {$s->inventario?->nombre} (antes rechazado) para «{$s->tarea?->descripcion}».",
             route('insumos-ot'),
         ));
     }
@@ -92,10 +92,10 @@ class NotificadorOt
 
     public function solicitudInsumoEntregada(SolicitudInsumoOt $s): void
     {
-        $s->loadMissing('tarea.tecnico.usuario', 'inventario', 'ordenTrabajo');
+        $s->loadMissing('tarea.tecnico.usuario', 'inventario.unidadMedida', 'ordenTrabajo');
         $s->tarea?->tecnico?->usuario?->notify(new OtNotificacion(
             'Insumo disponible',
-            "Bodega entregó {$this->nfmt($s->cantidad)} de {$s->inventario?->nombre} para «{$s->tarea?->descripcion}» (OT {$s->ordenTrabajo?->numero_ot}).",
+            "Bodega entregó {$this->nfmt($s->cantidad)} {$this->unidadAbrev($s->inventario)} de {$s->inventario?->nombre} para «{$s->tarea?->descripcion}» (OT {$s->ordenTrabajo?->numero_ot}).",
             $this->url($s->ordenTrabajo),
         ));
     }
@@ -221,5 +221,10 @@ class NotificadorOt
     private function nfmt(float|string|null $v): string
     {
         return rtrim(rtrim(number_format((float) $v, 2), '0'), '.');
+    }
+
+    private function unidadAbrev(?Inventario $item): string
+    {
+        return $item?->unidadMedida?->abreviatura ?: 'uds.';
     }
 }

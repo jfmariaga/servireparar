@@ -23,6 +23,10 @@ new #[Layout('components.layout', ['title' => 'Categorías y unidades'])] class 
     public ?int $editandoUnidadId = null;
     public string $unidadNombre = '';
     public string $unidadAbreviatura = '';
+    public bool $unidadFraccionable = false;
+    public string $unidadPaso = '0.25';
+    public ?int $unidadAlternaId = null;
+    public string $unidadFactorAlterna = '';
 
     public function mount(): void
     {
@@ -33,7 +37,7 @@ new #[Layout('components.layout', ['title' => 'Categorías y unidades'])] class 
     {
         return [
             'categorias' => CategoriaInventario::orderBy('nombre')->get(),
-            'unidades' => UnidadMedida::orderBy('nombre')->get(),
+            'unidades' => UnidadMedida::with('unidadAlterna')->orderBy('nombre')->get(),
         ];
     }
 
@@ -91,7 +95,9 @@ new #[Layout('components.layout', ['title' => 'Categorías y unidades'])] class 
     public function nuevaUnidad(): void
     {
         Gate::authorize('create', Inventario::class);
-        $this->reset(['editandoUnidadId', 'unidadNombre', 'unidadAbreviatura']);
+        $this->reset(['editandoUnidadId', 'unidadNombre', 'unidadAbreviatura', 'unidadFraccionable', 'unidadAlternaId']);
+        $this->unidadPaso = '0.25';
+        $this->unidadFactorAlterna = '';
         $this->mostrarFormUnidad = true;
     }
 
@@ -102,6 +108,10 @@ new #[Layout('components.layout', ['title' => 'Categorías y unidades'])] class 
         $this->editandoUnidadId = $unidad->id;
         $this->unidadNombre = $unidad->nombre;
         $this->unidadAbreviatura = (string) $unidad->abreviatura;
+        $this->unidadFraccionable = $unidad->fraccionable;
+        $this->unidadPaso = (string) $unidad->paso;
+        $this->unidadAlternaId = $unidad->unidad_alterna_id;
+        $this->unidadFactorAlterna = $unidad->factor_alterna !== null ? (string) $unidad->factor_alterna : '';
         $this->mostrarFormUnidad = true;
     }
 
@@ -112,12 +122,29 @@ new #[Layout('components.layout', ['title' => 'Categorías y unidades'])] class 
         $datos = $this->validate([
             'unidadNombre' => 'required|string|max:50|unique:unidades_medida,nombre,'.$this->editandoUnidadId,
             'unidadAbreviatura' => 'nullable|string|max:10',
-        ], [], ['unidadNombre' => 'nombre', 'unidadAbreviatura' => 'abreviatura']);
+            'unidadFraccionable' => 'boolean',
+            'unidadPaso' => 'required_if:unidadFraccionable,true|numeric|min:0.01|max:999.99',
+            'unidadAlternaId' => 'nullable|exists:unidades_medida,id',
+            'unidadFactorAlterna' => 'required_with:unidadAlternaId|nullable|numeric|min:0.01|max:999999.99',
+        ], [], [
+            'unidadNombre' => 'nombre', 'unidadAbreviatura' => 'abreviatura', 'unidadPaso' => 'escala',
+            'unidadAlternaId' => 'unidad alterna', 'unidadFactorAlterna' => 'equivalencia',
+        ]);
+
+        if ($datos['unidadAlternaId'] && $datos['unidadAlternaId'] === $this->editandoUnidadId) {
+            $this->addError('unidadAlternaId', 'Una unidad no puede ser su propia alterna.');
+
+            return;
+        }
 
         UnidadMedida::updateOrCreate(['id' => $this->editandoUnidadId], [
             'nombre' => $datos['unidadNombre'],
             'abreviatura' => $datos['unidadAbreviatura'] ?: null,
             'activo' => true,
+            'fraccionable' => $datos['unidadFraccionable'],
+            'paso' => $datos['unidadFraccionable'] ? $datos['unidadPaso'] : 1,
+            'unidad_alterna_id' => $datos['unidadAlternaId'] ?: null,
+            'factor_alterna' => $datos['unidadAlternaId'] ? $datos['unidadFactorAlterna'] : null,
         ]);
 
         $esNueva = ! $this->editandoUnidadId;
@@ -246,6 +273,42 @@ new #[Layout('components.layout', ['title' => 'Categorías y unidades'])] class 
                             <input type="text" wire:model="unidadAbreviatura" placeholder="Ej. gal, kg" class="w-full border border-slate-200 dark:border-slate-700 dark:bg-slate-800 rounded-lg px-3 py-2 outline-none focus:border-brand-blue">
                             @error('unidadAbreviatura') <span class="text-brand-red text-xs">{{ $message }}</span> @enderror
                         </div>
+                        <div class="flex items-center gap-2 pt-6">
+                            <input type="checkbox" id="unidadFraccionable" wire:model.live="unidadFraccionable" class="w-4 h-4 rounded border-slate-300 text-brand-blue focus:ring-brand-blue">
+                            <label for="unidadFraccionable" class="font-semibold text-slate-700 dark:text-slate-200">Se puede pedir en fracciones (ej. medio galón)</label>
+                        </div>
+                        @if ($unidadFraccionable)
+                            <div>
+                                <label class="block font-semibold text-slate-700 dark:text-slate-200 mb-1.5">Escala mínima (paso)</label>
+                                <input type="number" step="0.01" min="0.01" wire:model="unidadPaso" placeholder="Ej. 0.25" class="w-full border border-slate-200 dark:border-slate-700 dark:bg-slate-800 rounded-lg px-3 py-2 outline-none focus:border-brand-blue">
+                                <p class="text-[11px] text-slate-400 mt-1">Cuánto se puede agregar o quitar de una vez al pedir esta unidad en una OT. Ej. 0.25 en Galón ofrece ¼, ½, ¾, 1...</p>
+                                @error('unidadPaso') <span class="text-brand-red text-xs">{{ $message }}</span> @enderror
+                            </div>
+                        @endif
+                        <div class="sm:col-span-2 border-t border-slate-100 dark:border-slate-800 pt-3 mt-1">
+                            <p class="text-[11px] text-slate-400 mb-2">
+                                Opcional: para no pedir esta unidad en decimales chicos (ej. "0.25 kg"), enlázala con
+                                una unidad más pequeña para pedir en esa escala (ej. Metro → Centímetro, Kilogramo → Gramo).
+                                Al armar una tarea de OT, el usuario elige con cuál de las dos quiere pedir.
+                            </p>
+                        </div>
+                        <div>
+                            <label class="block font-semibold text-slate-700 dark:text-slate-200 mb-1.5">Unidad alterna (más pequeña)</label>
+                            <x-select wire:model.live="unidadAlternaId" :placeholder="'Ninguna'" :reset-key="'alterna-'.($editandoUnidadId ?? 'nuevo')">
+                                @foreach ($unidades->where('id', '!=', $editandoUnidadId) as $otra)
+                                    <option value="{{ $otra->id }}">{{ $otra->nombre }}</option>
+                                @endforeach
+                            </x-select>
+                            @error('unidadAlternaId') <span class="text-brand-red text-xs">{{ $message }}</span> @enderror
+                        </div>
+                        @if ($unidadAlternaId)
+                            <div>
+                                <label class="block font-semibold text-slate-700 dark:text-slate-200 mb-1.5">Equivalencia</label>
+                                <input type="number" step="0.01" min="0.01" wire:model="unidadFactorAlterna" placeholder="Ej. 100" class="w-full border border-slate-200 dark:border-slate-700 dark:bg-slate-800 rounded-lg px-3 py-2 outline-none focus:border-brand-blue">
+                                <p class="text-[11px] text-slate-400 mt-1">Cuántas unidades alternas equivalen a 1 de ésta. Ej. 100 (100 cm = 1 m) o 1000 (1000 g = 1 kg).</p>
+                                @error('unidadFactorAlterna') <span class="text-brand-red text-xs">{{ $message }}</span> @enderror
+                            </div>
+                        @endif
                     </div>
                     <div class="flex gap-2 mt-4">
                         <button wire:click="guardarUnidad" class="bg-brand-blue hover:bg-brand-blue-dark text-white text-[13px] font-semibold px-3.5 py-2 rounded-lg transition">Guardar</button>
@@ -261,6 +324,7 @@ new #[Layout('components.layout', ['title' => 'Categorías y unidades'])] class 
                         <tr class="text-left border-b border-slate-100 dark:border-slate-800">
                             <th class="px-4 py-2.5 text-[11px] font-bold uppercase tracking-wide text-slate-400">Nombre</th>
                             <th class="px-4 py-2.5 text-[11px] font-bold uppercase tracking-wide text-slate-400">Abrev.</th>
+                            <th class="px-4 py-2.5 text-[11px] font-bold uppercase tracking-wide text-slate-400">Escala</th>
                             <th class="px-4 py-2.5 text-[11px] font-bold uppercase tracking-wide text-slate-400">Estado</th>
                             <th class="px-4 py-2.5 text-[11px] font-bold uppercase tracking-wide text-slate-400"></th>
                         </tr>
@@ -270,6 +334,15 @@ new #[Layout('components.layout', ['title' => 'Categorías y unidades'])] class 
                             <tr class="border-b border-slate-100 dark:border-slate-800 last:border-0">
                                 <td class="px-4 py-2.5 font-medium">{{ $unidad->nombre }}</td>
                                 <td class="px-4 py-2.5 text-slate-500 dark:text-slate-400">{{ $unidad->abreviatura ?: '—' }}</td>
+                                <td class="px-4 py-2.5 text-slate-500 dark:text-slate-400">
+                                    @if ($unidad->unidadAlterna)
+                                        {{ rtrim(rtrim(number_format((float) $unidad->factor_alterna, 2), '0'), '.') }} {{ $unidad->unidadAlterna->abreviatura }} = 1 {{ $unidad->abreviatura }}
+                                    @elseif ($unidad->fraccionable)
+                                        cada {{ rtrim(rtrim(number_format((float) $unidad->paso, 2), '0'), '.') }} {{ $unidad->abreviatura }}
+                                    @else
+                                        entera
+                                    @endif
+                                </td>
                                 <td class="px-4 py-2.5">
                                     <span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold {{ $unidad->activo ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10' : 'bg-slate-100 text-slate-500 dark:bg-slate-800' }}">
                                         {{ $unidad->activo ? 'Activa' : 'Inactiva' }}
@@ -291,7 +364,7 @@ new #[Layout('components.layout', ['title' => 'Categorías y unidades'])] class 
                                 </td>
                             </tr>
                         @empty
-                            <tr><td colspan="4" class="px-4 py-6 text-center text-slate-400">Sin unidades registradas.</td></tr>
+                            <tr><td colspan="5" class="px-4 py-6 text-center text-slate-400">Sin unidades registradas.</td></tr>
                         @endforelse
                     </tbody>
                 </table>

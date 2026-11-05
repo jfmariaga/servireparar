@@ -87,7 +87,7 @@ class SolicitudInsumoService
                 }
             }
 
-            return $tarea->fresh(['insumos.inventario', 'solicitudesInsumo', 'ordenTrabajo.cliente']);
+            return $tarea->fresh(['insumos.inventario.unidadMedida', 'solicitudesInsumo', 'ordenTrabajo.cliente']);
         });
 
         // Phase 12 / D13: las solicitudes se crean y reservan stock siempre, pero
@@ -124,7 +124,7 @@ class SolicitudInsumoService
     {
         // lockForUpdate: serializa el chequeo entre OT que reservan el mismo ítem
         // a la vez (estamos dentro de la transacción de aplicarLineasInsumo).
-        $item = Inventario::whereKey($inventarioId)->lockForUpdate()->first();
+        $item = Inventario::whereKey($inventarioId)->with('unidadMedida')->lockForUpdate()->first();
 
         if (! $item || $item->tipo !== 'consumible') {
             return;
@@ -148,11 +148,14 @@ class SolicitudInsumoService
         if ($cantidad > $disponible) {
             throw ValidationException::withMessages([
                 'tarea' => sprintf(
-                    'Solo hay %s uds. disponibles de «%s» (%s ya comprometidas en otras solicitudes). No se puede reservar %s.',
+                    'Solo hay %s %s disponibles de «%s» (%s %s ya comprometidas en otras solicitudes). No se puede reservar %s %s.',
                     $this->nfmt(max($disponible, 0)),
+                    $this->unidadAbrev($item),
                     $item->nombre,
                     $this->nfmt($comprometidoPorOtras),
+                    $this->unidadAbrev($item),
                     $this->nfmt($cantidad),
+                    $this->unidadAbrev($item),
                 ),
             ]);
         }
@@ -188,13 +191,14 @@ class SolicitudInsumoService
 
         $solicitud->update(['estado' => 'cancelada']);
 
-        $linea->loadMissing('inventario');
+        $linea->loadMissing('inventario.unidadMedida');
         $solicitud->ordenTrabajo?->registrarEvento(
             'insumo_cancelado',
             sprintf(
-                'Se retiró el insumo «%s» (%s uds.) de la tarea «%s».',
+                'Se retiró el insumo «%s» (%s %s) de la tarea «%s».',
                 $linea->inventario?->nombre ?? 'ítem #'.$linea->inventario_id,
                 $this->nfmt($linea->cantidad),
+                $this->unidadAbrev($linea->inventario),
                 str((string) $linea->tarea?->descripcion)->limit(40),
             ),
             $actor,
@@ -234,9 +238,10 @@ class SolicitudInsumoService
                 $tarea->ordenTrabajo?->registrarEvento(
                     'insumo_reactivado',
                     sprintf(
-                        'Se volvió a solicitar el insumo «%s» (%s uds.) para la tarea «%s»; Bodega lo había rechazado.',
+                        'Se volvió a solicitar el insumo «%s» (%s %s) para la tarea «%s»; Bodega lo había rechazado.',
                         $linea->inventario?->nombre ?? 'ítem #'.$linea->inventario_id,
                         $this->nfmt($linea->cantidad),
+                        $this->unidadAbrev($linea->inventario),
                         str($tarea->descripcion)->limit(40),
                     ),
                     $actor,
@@ -249,9 +254,10 @@ class SolicitudInsumoService
                 $tarea->ordenTrabajo?->registrarEvento(
                     'insumo_modificado',
                     sprintf(
-                        'Se ajustó el insumo de la tarea «%s»: %s uds. de %s.',
+                        'Se ajustó el insumo de la tarea «%s»: %s %s de %s.',
                         str($tarea->descripcion)->limit(40),
                         $this->nfmt($linea->cantidad),
+                        $this->unidadAbrev($linea->inventario),
                         $linea->inventario?->nombre ?? 'ítem #'.$linea->inventario_id,
                     ),
                     $actor,
@@ -272,13 +278,14 @@ class SolicitudInsumoService
             'solicitada_por' => $actor?->id ?? auth()->id(),
         ]);
 
-        $linea->loadMissing('inventario');
+        $linea->loadMissing('inventario.unidadMedida');
         $tarea->ordenTrabajo?->registrarEvento(
             'insumo_solicitado',
             sprintf(
-                'Solicitud de insumo generada para la tarea «%s»: %s uds. de %s.',
+                'Solicitud de insumo generada para la tarea «%s»: %s %s de %s.',
                 str($tarea->descripcion)->limit(40),
                 $this->nfmt($nueva->cantidad),
+                $this->unidadAbrev($linea->inventario),
                 $linea->inventario?->nombre ?? 'ítem #'.$linea->inventario_id,
             ),
             $actor,
@@ -290,5 +297,10 @@ class SolicitudInsumoService
     private function nfmt(float|string|null $v): string
     {
         return rtrim(rtrim(number_format((float) $v, 2), '0'), '.');
+    }
+
+    private function unidadAbrev(?Inventario $item): string
+    {
+        return $item?->unidadMedida?->abreviatura ?: 'uds.';
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Services\OrdenTrabajo;
 
 use App\Exceptions\StockInsuficienteException;
+use App\Models\Inventario;
 use App\Models\SolicitudInsumoOt;
 use App\Models\User;
 use App\Services\Inventario\MovimientoService;
@@ -30,7 +31,7 @@ class AtencionInsumoOtService
     public function entregar(SolicitudInsumoOt $solicitud, User $almacenista): SolicitudInsumoOt
     {
         $this->asegurarPendiente($solicitud);
-        $solicitud->loadMissing('inventario', 'ordenTrabajo', 'tarea', 'entregadoATecnico.usuario');
+        $solicitud->loadMissing('inventario.unidadMedida', 'ordenTrabajo', 'tarea', 'entregadoATecnico.usuario');
 
         return DB::transaction(function () use ($solicitud, $almacenista) {
             // D14: el destinatario es el técnico encargado de la tarea; Bodega no lo cambia.
@@ -60,8 +61,9 @@ class AtencionInsumoOtService
             $solicitud->ordenTrabajo?->registrarEvento(
                 'insumo_entregado',
                 sprintf(
-                    'Bodega entregó %s uds. de %s para la tarea «%s».',
+                    'Bodega entregó %s %s de %s para la tarea «%s».',
                     rtrim(rtrim(number_format((float) $solicitud->cantidad, 2), '0'), '.'),
+                    $this->unidadAbrev($solicitud->inventario),
                     $solicitud->inventario->nombre,
                     str((string) $solicitud->tarea?->descripcion)->limit(40),
                 ),
@@ -102,5 +104,10 @@ class AtencionInsumoOtService
                 'solicitud' => 'La solicitud ya fue '.$solicitud->estado.'; no admite esta acción.',
             ]);
         }
+    }
+
+    private function unidadAbrev(?Inventario $item): string
+    {
+        return $item?->unidadMedida?->abreviatura ?: 'uds.';
     }
 }

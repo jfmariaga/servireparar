@@ -350,4 +350,24 @@ class CrearOtTest extends TestCase
             ->test('ordenes-trabajo.crear')
             ->assertForbidden();
     }
+
+    public function test_un_insumo_en_metros_ofrece_pedirlo_en_centimetros(): void
+    {
+        $centimetro = \App\Models\UnidadMedida::factory()->create(['nombre' => 'Centímetro', 'abreviatura' => 'cm']);
+        $metro = \App\Models\UnidadMedida::factory()->create([
+            'nombre' => 'Metro', 'abreviatura' => 'm', 'unidad_alterna_id' => $centimetro->id, 'factor_alterna' => 100,
+        ]);
+        $cable = Inventario::factory()->create(['tipo' => 'consumible', 'unidad_medida_id' => $metro->id, 'stock_actual' => 50]);
+        $tecnico = Tecnico::factory()->conSueldo()->create();
+
+        $componente = Volt::actingAs($this->jefeDeTaller())
+            ->test('ordenes-trabajo.crear')
+            ->call('agregarTarea')
+            ->set('tareas.0.tecnico_id', $tecnico->id)
+            ->call('agregarInsumo', 0)
+            ->set('tareas.0.insumos.0.inventario_id', $cable->id);
+
+        $componente->assertSeeHtml('<option value="base">m</option>')
+            ->assertSeeHtml('<option value="alt">cm</option>');
+    }
 }

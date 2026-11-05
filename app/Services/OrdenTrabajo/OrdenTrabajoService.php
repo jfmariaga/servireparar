@@ -387,14 +387,15 @@ class OrdenTrabajoService
 
     private function liberarInsumosPendientes(DetalleOt $tarea, User $actor): void
     {
-        $tarea->loadMissing('solicitudesInsumo.inventario');
+        $tarea->loadMissing('solicitudesInsumo.inventario.unidadMedida');
 
         foreach ($tarea->solicitudesInsumo->where('estado', 'pendiente') as $solicitud) {
             $solicitud->update(['estado' => 'cancelada']);
             $tarea->ordenTrabajo?->registrarEvento(
                 'insumo_cancelado',
-                sprintf('Solicitud de %s uds. de %s liberada al cancelar la tarea «%s».',
+                sprintf('Solicitud de %s %s de %s liberada al cancelar la tarea «%s».',
                     rtrim(rtrim(number_format((float) $solicitud->cantidad, 2), '0'), '.'),
+                    $solicitud->inventario?->unidadMedida?->abreviatura ?: 'uds.',
                     $solicitud->inventario?->nombre ?? 'ítem',
                     str((string) $tarea->descripcion)->limit(40),
                 ),

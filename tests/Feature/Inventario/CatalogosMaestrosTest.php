@@ -93,6 +93,68 @@ class CatalogosMaestrosTest extends TestCase
         $this->assertNotNull(UnidadMedida::where('nombre', 'Metro cuadrado')->first());
     }
 
+    public function test_crea_una_unidad_fraccionable_con_su_propia_escala(): void
+    {
+        Volt::actingAs($this->almacenista())
+            ->test('inventario.catalogos')
+            ->call('nuevaUnidad')
+            ->set('unidadNombre', 'Kilogramo')
+            ->set('unidadAbreviatura', 'kg')
+            ->set('unidadFraccionable', true)
+            ->set('unidadPaso', '0.10')
+            ->call('guardarUnidad')
+            ->assertHasNoErrors();
+
+        $unidad = UnidadMedida::where('nombre', 'Kilogramo')->firstOrFail();
+        $this->assertTrue($unidad->fraccionable);
+        $this->assertSame('0.10', (string) $unidad->paso);
+    }
+
+    public function test_exige_escala_al_marcar_una_unidad_como_fraccionable(): void
+    {
+        Volt::actingAs($this->almacenista())
+            ->test('inventario.catalogos')
+            ->call('nuevaUnidad')
+            ->set('unidadNombre', 'Litro')
+            ->set('unidadFraccionable', true)
+            ->set('unidadPaso', '')
+            ->call('guardarUnidad')
+            ->assertHasErrors(['unidadPaso']);
+    }
+
+    public function test_enlaza_una_unidad_con_su_alterna_mas_pequena(): void
+    {
+        $centimetro = UnidadMedida::factory()->create(['nombre' => 'Centímetro', 'abreviatura' => 'cm']);
+
+        Volt::actingAs($this->almacenista())
+            ->test('inventario.catalogos')
+            ->call('nuevaUnidad')
+            ->set('unidadNombre', 'Metro')
+            ->set('unidadAbreviatura', 'm')
+            ->set('unidadAlternaId', $centimetro->id)
+            ->set('unidadFactorAlterna', '100')
+            ->call('guardarUnidad')
+            ->assertHasNoErrors();
+
+        $metro = UnidadMedida::where('nombre', 'Metro')->firstOrFail();
+        $this->assertSame($centimetro->id, $metro->unidad_alterna_id);
+        $this->assertSame('100.00', (string) $metro->factor_alterna);
+    }
+
+    public function test_exige_equivalencia_al_elegir_una_unidad_alterna(): void
+    {
+        $gramo = UnidadMedida::factory()->create(['nombre' => 'Gramo']);
+
+        Volt::actingAs($this->almacenista())
+            ->test('inventario.catalogos')
+            ->call('nuevaUnidad')
+            ->set('unidadNombre', 'Kilogramo')
+            ->set('unidadAlternaId', $gramo->id)
+            ->set('unidadFactorAlterna', '')
+            ->call('guardarUnidad')
+            ->assertHasErrors(['unidadFactorAlterna']);
+    }
+
     public function test_no_permite_unidades_con_nombre_duplicado(): void
     {
         UnidadMedida::factory()->create(['nombre' => 'Galón']);

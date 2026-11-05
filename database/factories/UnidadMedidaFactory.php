@@ -15,6 +15,8 @@ class UnidadMedidaFactory extends Factory
             'nombre' => ucfirst($this->faker->unique()->word()),
             'abreviatura' => strtolower($this->faker->lexify('???')),
             'activo' => true,
+            'fraccionable' => false,
+            'paso' => 1,
         ];
     }
 }
