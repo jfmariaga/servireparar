@@ -71,6 +71,10 @@ new #[Layout('components.layout', ['title' => 'Orden de trabajo'])] class extend
     public ?int $editandoTareaId = null;
     /** Motivo de rechazo por inventario_id, para avisar en el formulario de edición. @var array<int, string> */
     public array $tareaFormRechazos = [];
+    /** Tarea EN CURSO a la que se le están pidiendo insumos adicionales. */
+    public ?int $pidiendoInsumoTareaId = null;
+    /** @var array<int, array{inventario_id: ?int, cantidad: string}> */
+    public array $insumosEnCurso = [];
 
     public function mount(OrdenTrabajo $ordenTrabajo): void
     {
@@ -532,6 +536,70 @@ new #[Layout('components.layout', ['title' => 'Orden de trabajo'])] class extend
         $this->ot->refresh();
     }
 
+    /** Abre el formulario para pedir insumos adicionales a una tarea en curso. */
+    public function abrirPedidoInsumo(int $tareaId): void
+    {
+        $this->autorizarPedidoInsumo();
+        $this->pidiendoInsumoTareaId = $tareaId;
+        $this->insumosEnCurso = [['inventario_id' => null, 'cantidad' => '']];
+        $this->resetValidation();
+    }
+
+    public function agregarLineaPedidoInsumo(): void
+    {
+        $this->insumosEnCurso[] = ['inventario_id' => null, 'cantidad' => ''];
+    }
+
+    public function quitarLineaPedidoInsumo(int $i): void
+    {
+        unset($this->insumosEnCurso[$i]);
+        $this->insumosEnCurso = array_values($this->insumosEnCurso);
+    }
+
+    public function cerrarPedidoInsumo(): void
+    {
+        $this->pidiendoInsumoTareaId = null;
+        $this->insumosEnCurso = [];
+        $this->resetValidation();
+    }
+
+    /**
+     * Envía a Bodega los insumos adicionales de una tarea en curso. Lo pueden
+     * hacer el Jefe de Taller (gestiona la OT) y el Técnico (ejecuta tareas).
+     */
+    public function guardarPedidoInsumo(SolicitudInsumoService $insumos): void
+    {
+        $this->autorizarPedidoInsumo();
+
+        $datos = $this->validate([
+            'insumosEnCurso' => 'required|array|min:1',
+            'insumosEnCurso.*.inventario_id' => 'required|exists:inventario,id',
+            'insumosEnCurso.*.cantidad' => 'required|numeric|min:0.01',
+        ], [], [
+            'insumosEnCurso.*.inventario_id' => 'insumo',
+            'insumosEnCurso.*.cantidad' => 'cantidad',
+        ])['insumosEnCurso'];
+
+        $tarea = $this->ot->tareas()->findOrFail($this->pidiendoInsumoTareaId);
+
+        try {
+            $insumos->agregarInsumosEnCurso($tarea, $datos, auth()->user());
+        } catch (ValidationException $e) {
+            $this->notifyError(collect($e->errors())->flatten()->first() ?? $e->getMessage());
+
+            return;
+        }
+
+        $this->cerrarPedidoInsumo();
+        $this->ot->refresh();
+        $this->notifySuccess('Insumos solicitados a Bodega.');
+    }
+
+    private function autorizarPedidoInsumo(): void
+    {
+        abort_unless(Gate::allows('update', $this->ot) || Gate::allows('executeTareas', $this->ot), 403);
+    }
+
     public function agregarInsumoForm(): void
     {
         $this->tareaForm['insumos'][] = ['inventario_id' => null, 'cantidad' => ''];
@@ -947,6 +1015,45 @@ new #[Layout('components.layout', ['title' => 'Orden de trabajo'])] class extend
                                     @endif
                                 </p>
                             @endforeach
+
+                            {{-- Insumos adicionales para una tarea en curso (se piden según la necesidad del día) --}}
+                            @if ($tarea->estado_tarea === 'en_curso' && ($puedeGestionar || $puedeEjecutar))
+                                @if ($pidiendoInsumoTareaId === $tarea->id)
+                                    <div class="flex flex-col gap-2 p-3 rounded-lg border border-brand-blue/30 bg-blue-50/40 dark:bg-blue-900/10">
+                                        <div class="flex items-center justify-between">
+                                            <span class="text-[11px] font-bold uppercase tracking-wide text-brand-blue">Solicitar insumos a Bodega</span>
+                                            <button type="button" wire:click="agregarLineaPedidoInsumo" class="text-[11px] font-semibold text-brand-blue hover:underline">+ Otro insumo</button>
+                                        </div>
+                                        @foreach ($insumosEnCurso as $li => $linea)
+                                            @php $insSel = $insumos->firstWhere('id', (int) ($linea['inventario_id'] ?? 0)); @endphp
+                                            <div wire:key="pi-{{ $tarea->id }}-{{ $li }}" class="grid grid-cols-[1fr_11rem_auto] gap-2 items-start">
+                                                <x-select wire:model.live="insumosEnCurso.{{ $li }}.inventario_id" :reset-key="'pi-ins-'.$tarea->id.'-'.$li">
+                                                    @foreach ($insumos as $ins)<option value="{{ $ins['id'] }}">{{ $ins['nombre'] }} — disp. {{ $nfmt($ins['disponible']) }} {{ $ins['unidad_abrev'] }}</option>@endforeach
+                                                </x-select>
+                                                <x-input-cantidad-insumo wire-model="insumosEnCurso.{{ $li }}.cantidad"
+                                                    :fraccionable="(bool) ($insSel['fraccionable'] ?? false)"
+                                                    :paso="$insSel['paso'] ?? 0.25"
+                                                    :unidad="$insSel['unidad_abrev'] ?? null"
+                                                    :unidad-alterna="$insSel['unidad_alterna_abrev'] ?? null"
+                                                    :factor-alterna="$insSel['factor_alterna'] ?? null"
+                                                    :disponible="$insSel['disponible'] ?? null"
+                                                    :reset-key="'pi-cant-'.$tarea->id.'-'.($linea['inventario_id'] ?? 'x').'-'.$li" />
+                                                <button type="button" wire:click="quitarLineaPedidoInsumo({{ $li }})" class="h-10 px-2 text-slate-400 hover:text-brand-red text-sm" title="Quitar línea">✕</button>
+                                                @error('insumosEnCurso.'.$li.'.inventario_id') <p class="col-span-3 text-xs text-brand-red">{{ $message }}</p> @enderror
+                                                @error('insumosEnCurso.'.$li.'.cantidad') <p class="col-span-3 text-xs text-brand-red">{{ $message }}</p> @enderror
+                                            </div>
+                                        @endforeach
+                                        @error('insumosEnCurso') <p class="text-xs text-brand-red">{{ $message }}</p> @enderror
+                                        <p class="text-[11px] text-slate-400">Bodega recibe la solicitud y la entrega al técnico de la tarea. Lo ya entregado no se modifica.</p>
+                                        <div class="flex justify-end gap-2">
+                                            <button type="button" wire:click="cerrarPedidoInsumo" class="text-[12px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">Cancelar</button>
+                                            <button type="button" wire:click="guardarPedidoInsumo" wire:loading.attr="disabled" class="text-[12px] font-semibold px-3 py-1.5 rounded-lg bg-brand-blue text-white hover:bg-brand-blue-dark">Solicitar a Bodega</button>
+                                        </div>
+                                    </div>
+                                @else
+                                    <button type="button" wire:click="abrirPedidoInsumo({{ $tarea->id }})" class="self-start text-[11px] font-semibold text-brand-blue hover:underline">+ Solicitar insumo</button>
+                                @endif
+                            @endif
 
                             {{-- Evidencia de la tarea (imagen obligatoria para finalizar, Phase 13) --}}
                             @php $puedeSubirEvidencia = $puedeEjecutar && $tarea->estado_tarea === 'en_curso'; @endphp

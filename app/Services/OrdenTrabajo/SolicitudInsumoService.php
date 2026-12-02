@@ -114,6 +114,84 @@ class SolicitudInsumoService
     }
 
     /**
+     * Pide insumos adicionales para una tarea que ya está EN CURSO (en el día a
+     * día el técnico pide material según lo va necesitando). Solo agrega: nunca
+     * quita ni toca lo que Bodega ya entregó.
+     *
+     * - Si el ítem ya tiene una línea sin entregar (pendiente/rechazada), se le
+     *   suma la cantidad y su solicitud se actualiza (o se reactiva).
+     * - Si no, se crea una línea y solicitud nuevas, aunque ese ítem ya se haya
+     *   entregado antes en la misma tarea.
+     *
+     * @param  array<int, array{inventario_id: int, cantidad: float|string}>  $lineas
+     */
+    public function agregarInsumosEnCurso(DetalleOt $tarea, array $lineas, ?User $actor = null): DetalleOt
+    {
+        if ($tarea->estado_tarea !== 'en_curso') {
+            throw ValidationException::withMessages(['tarea' => 'Solo se pueden pedir insumos adicionales a una tarea en curso.']);
+        }
+
+        $pedidas = collect($lineas)
+            ->filter(fn ($l) => (int) ($l['inventario_id'] ?? 0) > 0 && (float) ($l['cantidad'] ?? 0) > 0)
+            ->groupBy(fn ($l) => (int) $l['inventario_id'])
+            ->map(fn ($grupo) => round($grupo->sum(fn ($l) => (float) $l['cantidad']), 2));
+
+        if ($pedidas->isEmpty()) {
+            throw ValidationException::withMessages(['tarea' => 'Indica al menos un insumo con su cantidad.']);
+        }
+
+        $tarea = DB::transaction(function () use ($tarea, $pedidas, $actor, &$avisar, &$reactivadas) {
+            $avisar = 0;
+            $reactivadas = [];
+            $tarea->load('insumos.solicitud', 'ordenTrabajo');
+
+            foreach ($pedidas as $invId => $cantidad) {
+                // Línea del mismo ítem que Bodega aún no entrega: se amplía.
+                $linea = $tarea->insumos->first(fn (DetalleOtInsumo $l) => (int) $l->inventario_id === $invId
+                    && in_array($l->solicitud?->estado, [null, 'pendiente', 'rechazada'], true));
+                $solicitud = $linea?->solicitud;
+
+                if ($linea) {
+                    $nuevaCantidad = round((float) $linea->cantidad + $cantidad, 2);
+                } else {
+                    $linea = new DetalleOtInsumo(['detalle_ot_id' => $tarea->id, 'inventario_id' => $invId]);
+                    $nuevaCantidad = $cantidad;
+                }
+
+                $this->asegurarStockDisponible($invId, $nuevaCantidad, $solicitud);
+
+                $linea->cantidad = $nuevaCantidad;
+                $linea->save();
+                $linea->load('inventario.unidadMedida');
+
+                $resultado = $this->sincronizarSolicitud($tarea, $linea, $solicitud, $actor);
+
+                if ($resultado === 'reactivada') {
+                    $reactivadas[] = $linea->id;
+                } else {
+                    $avisar++;
+                }
+            }
+
+            return $tarea->fresh(['insumos.inventario.unidadMedida', 'solicitudesInsumo', 'ordenTrabajo.cliente']);
+        });
+
+        $ot = $tarea->ordenTrabajo;
+        if ($ot && ! $ot->estaEnEstado(EstadoOt::EN_REVISION)) {
+            if ($avisar > 0) {
+                $this->notificador->solicitudInsumoCreada($ot, $avisar);
+            }
+
+            $tarea->loadMissing('solicitudesInsumo.inventario', 'solicitudesInsumo.tarea');
+            foreach ($tarea->solicitudesInsumo->whereIn('detalle_ot_insumo_id', $reactivadas) as $solicitudReactivada) {
+                $this->notificador->solicitudInsumoReactivada($solicitudReactivada);
+            }
+        }
+
+        return $tarea;
+    }
+
+    /**
      * Bloqueo duro de stock (Phase 11 / D1, H1/H2): una línea de insumo consumible
      * no puede pedir más de lo que hay realmente disponible = `stock_actual` menos
      * lo ya comprometido por otras solicitudes sin despachar. No se bloquea mantener
