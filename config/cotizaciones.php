@@ -26,17 +26,11 @@ return [
     | Sedes y numeración de cotizaciones
     |--------------------------------------------------------------------------
     | Cada cotización se numera con la sigla de su ciudad y un consecutivo
-    | propio de esa sede: "BAQ-0446". Sedes independientes de las del canal de
+    | propio de esa sede: "BAQ-0446". Las sedes viven en la tabla
+    | `sedes_cotizacion` (modelo SedeCotizacion) y se pueden agregar desde la
+    | pantalla de la cotización. Son independientes de las del canal de
     | despacho (config/despachos.php).
     */
-    'sedes' => [
-        'CTG' => 'Cartagena',
-        'BAQ' => 'Barranquilla',
-        'SMR' => 'Santa Marta',
-        'MTR' => 'Montería',
-        'RCH' => 'Riohacha',
-    ],
-
     'sede_por_defecto' => env('COTIZACIONES_SEDE', 'BAQ'),
 
     /*

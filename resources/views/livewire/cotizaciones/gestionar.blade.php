@@ -4,6 +4,7 @@ use App\Livewire\Concerns\Notifies;
 use App\Models\Cliente;
 use App\Models\Cotizacion;
 use App\Models\Inventario;
+use App\Models\SedeCotizacion;
 use App\Models\Servicio;
 use App\Models\SolicitudDespacho;
 use App\Services\Cotizaciones\CotizacionService;
@@ -30,6 +31,12 @@ new #[Layout('components.layout', ['title' => 'Cotización'])] class extends Com
 
     public string $descuentoPorcentaje = '0';
 
+    public bool $mostrarNuevaSede = false;
+
+    public string $nuevaSedeNombre = '';
+
+    public string $nuevaSedeCodigo = '';
+
     public string $fechaPromesaEntrega = '';
 
     public function mount(Cotizacion $cotizacion): void
@@ -50,7 +57,7 @@ new #[Layout('components.layout', ['title' => 'Cotización'])] class extends Com
             'clientes' => Cliente::activos()->orderBy('nombre')->get(),
             'servicios' => Servicio::activos()->orderBy('nombre')->get(),
             'insumos' => Inventario::where('activo', true)->orderBy('nombre')->get(),
-            'sedes' => config('cotizaciones.sedes'),
+            'sedes' => SedeCotizacion::opciones(),
             'puedeEditar' => $this->cotizacion->estado === 'en_revision',
             'puedeReabrir' => in_array($this->cotizacion->estado, ['cotizada', 'rechazada'], true),
             'puedeSolicitarDespacho' => $this->cotizacion->estado === 'aceptada'
@@ -62,7 +69,7 @@ new #[Layout('components.layout', ['title' => 'Cotización'])] class extends Com
     public function guardarCabecera(): void
     {
         $datos = $this->validate([
-            'sede' => 'required|in:'.implode(',', array_keys(config('cotizaciones.sedes'))),
+            'sede' => 'required|exists:sedes_cotizacion,codigo,activo,1',
             'descuentoPorcentaje' => 'required|numeric|min:0|max:100',
             'fechaPromesaEntrega' => 'nullable|date',
         ], [], ['sede' => 'sede', 'descuentoPorcentaje' => 'descuento', 'fechaPromesaEntrega' => 'fecha prometida de entrega']);
@@ -73,6 +80,35 @@ new #[Layout('components.layout', ['title' => 'Cotización'])] class extends Com
             'fecha_promesa_entrega' => $datos['fechaPromesaEntrega'] !== '' ? $datos['fechaPromesaEntrega'] : null,
         ]);
         $this->notifySuccess('Datos de la cotización actualizados. Número: '.$this->cotizacion->numero);
+    }
+
+    /**
+     * Agrega una ciudad nueva al catálogo de sedes (queda disponible para
+     * todas las cotizaciones siguientes) y la deja elegida en esta. El cambio
+     * de número se aplica al pulsar "Guardar datos", igual que con cualquier sede.
+     */
+    public function agregarSede(): void
+    {
+        abort_unless($this->cotizacion->estado === 'en_revision', 403);
+
+        $this->nuevaSedeCodigo = mb_strtoupper(trim($this->nuevaSedeCodigo));
+        $this->nuevaSedeNombre = trim($this->nuevaSedeNombre);
+
+        $datos = $this->validate([
+            'nuevaSedeNombre' => 'required|string|max:60|unique:sedes_cotizacion,nombre',
+            'nuevaSedeCodigo' => ['required', 'regex:/^[A-Z]{2,5}$/', 'unique:sedes_cotizacion,codigo'],
+        ], [
+            'nuevaSedeCodigo.regex' => 'La sigla debe tener de 2 a 5 letras, sin números ni espacios (ej. VAL).',
+        ], ['nuevaSedeNombre' => 'ciudad', 'nuevaSedeCodigo' => 'sigla']);
+
+        $sede = SedeCotizacion::create([
+            'codigo' => $datos['nuevaSedeCodigo'],
+            'nombre' => $datos['nuevaSedeNombre'],
+        ]);
+
+        $this->sede = $sede->codigo;
+        $this->reset('nuevaSedeNombre', 'nuevaSedeCodigo', 'mostrarNuevaSede');
+        $this->notifySuccess("Ciudad {$sede->nombre} ({$sede->codigo}) agregada. Pulsa \"Guardar datos\" para asignarla a esta cotización.");
     }
 
     public function aceptar(): void
@@ -448,12 +484,39 @@ new #[Layout('components.layout', ['title' => 'Cotización'])] class extends Com
                     <div class="flex flex-col gap-3">
                         <div>
                             <label class="text-xs font-semibold text-slate-500">Sede (ciudad)</label>
-                            <x-select wire:model="sede">
+                            {{-- reset-key cambia al agregar una ciudad para que Tom Select se remonte con la opción nueva --}}
+                            <x-select wire:model="sede" reset-key="sedes-{{ count($sedes) }}">
                                 @foreach ($sedes as $codigo => $ciudad)
                                     <option value="{{ $codigo }}">{{ $ciudad }} ({{ $codigo }})</option>
                                 @endforeach
                             </x-select>
                             @error('sede') <span class="text-brand-red text-xs">{{ $message }}</span> @enderror
+
+                            @if ($mostrarNuevaSede)
+                                <div class="mt-2 p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 flex flex-col gap-2">
+                                    <div class="flex gap-2">
+                                        <div class="flex-1">
+                                            <label class="text-[11px] font-semibold text-slate-500">Ciudad</label>
+                                            <input type="text" wire:model="nuevaSedeNombre" maxlength="60" placeholder="Ej. Valledupar"
+                                                   class="w-full border border-slate-200 dark:border-slate-700 dark:bg-slate-800 rounded-lg px-3 py-2 text-sm outline-none focus:border-brand-blue">
+                                        </div>
+                                        <div class="w-24">
+                                            <label class="text-[11px] font-semibold text-slate-500">Sigla</label>
+                                            <input type="text" wire:model="nuevaSedeCodigo" maxlength="5" placeholder="VAL"
+                                                   class="w-full uppercase border border-slate-200 dark:border-slate-700 dark:bg-slate-800 rounded-lg px-3 py-2 text-sm outline-none focus:border-brand-blue">
+                                        </div>
+                                    </div>
+                                    @error('nuevaSedeNombre') <span class="text-brand-red text-xs">{{ $message }}</span> @enderror
+                                    @error('nuevaSedeCodigo') <span class="text-brand-red text-xs">{{ $message }}</span> @enderror
+                                    <p class="text-[11px] text-slate-400">La sigla es el prefijo del número de la cotización (ej. VAL-0001) y no se puede cambiar después.</p>
+                                    <div class="flex gap-2 justify-end">
+                                        <button type="button" wire:click="$set('mostrarNuevaSede', false)" class="text-xs font-semibold text-slate-500 px-3 py-1.5">Cancelar</button>
+                                        <button type="button" wire:click="agregarSede" class="bg-brand-blue hover:bg-brand-blue-dark text-white text-xs font-semibold px-3 py-1.5 rounded-lg">Agregar ciudad</button>
+                                    </div>
+                                </div>
+                            @else
+                                <button type="button" wire:click="$set('mostrarNuevaSede', true)" class="mt-1 text-xs font-semibold text-brand-blue hover:underline">+ Agregar ciudad</button>
+                            @endif
                         </div>
                         <div>
                             <label class="text-xs font-semibold text-slate-500">Descuento %</label>
@@ -473,7 +536,7 @@ new #[Layout('components.layout', ['title' => 'Cotización'])] class extends Com
                     </div>
                 @else
                     <p class="text-sm text-slate-600 dark:text-slate-300">
-                        Sede: {{ $sedes[$cotizacion->sede] ?? '—' }} · Descuento: {{ rtrim(rtrim(number_format((float) $cotizacion->descuento_porcentaje, 2), '0'), '.') }}%
+                        Sede: {{ $sedes[$cotizacion->sede] ?? ($cotizacion->sede ?: '—') }} · Descuento: {{ rtrim(rtrim(number_format((float) $cotizacion->descuento_porcentaje, 2), '0'), '.') }}%
                         @if ($cotizacion->fecha_promesa_entrega)
                             · Prometida: {{ $cotizacion->fecha_promesa_entrega->format('d/m/Y') }}
                         @endif
