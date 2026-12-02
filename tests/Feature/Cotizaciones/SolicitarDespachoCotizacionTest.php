@@ -36,7 +36,7 @@ class SolicitarDespachoCotizacionTest extends TestCase
     {
         $actor = $this->vendedor();
         $cliente = Cliente::factory()->create();
-        $cotizacion = Cotizacion::factory()->create(['estado' => 'aceptada', 'cliente_id' => $cliente->id]);
+        $cotizacion = Cotizacion::factory()->create(['estado' => 'aceptada', 'cliente_id' => $cliente->id, 'fecha_promesa_entrega' => '2026-12-15']);
         $servicio = Servicio::factory()->create();
         $delAlmacen = Inventario::factory()->create(['costo_unitario' => 10000, 'stock_actual' => 50]);
         $compraExterna = Inventario::factory()->create(['costo_unitario' => 5000]);
@@ -65,7 +65,7 @@ class SolicitarDespachoCotizacionTest extends TestCase
     {
         $actor = $this->vendedor();
         $cliente = Cliente::factory()->create();
-        $cotizacion = Cotizacion::factory()->create(['estado' => 'aceptada', 'cliente_id' => $cliente->id]);
+        $cotizacion = Cotizacion::factory()->create(['estado' => 'aceptada', 'cliente_id' => $cliente->id, 'fecha_promesa_entrega' => '2026-12-15']);
         $insumo = Inventario::factory()->create();
 
         app(CotizacionService::class)->guardarItems($cotizacion, [
@@ -82,7 +82,7 @@ class SolicitarDespachoCotizacionTest extends TestCase
     {
         $actor = $this->vendedor();
         $cliente = Cliente::factory()->create();
-        $cotizacion = Cotizacion::factory()->create(['estado' => 'aceptada', 'cliente_id' => $cliente->id]);
+        $cotizacion = Cotizacion::factory()->create(['estado' => 'aceptada', 'cliente_id' => $cliente->id, 'fecha_promesa_entrega' => '2026-12-15']);
         $servicio = Servicio::factory()->create();
 
         app(CotizacionService::class)->guardarItems($cotizacion, [
@@ -112,7 +112,7 @@ class SolicitarDespachoCotizacionTest extends TestCase
         $vendedor = $this->vendedor();
         $almacen = $this->almacenista();
         $cliente = Cliente::factory()->create(['correo' => null]);
-        $cotizacion = Cotizacion::factory()->create(['estado' => 'aceptada', 'cliente_id' => $cliente->id]);
+        $cotizacion = Cotizacion::factory()->create(['estado' => 'aceptada', 'cliente_id' => $cliente->id, 'fecha_promesa_entrega' => '2026-12-15']);
         $insumo = Inventario::factory()->create(['costo_unitario' => 10000, 'stock_actual' => 50]);
 
         app(CotizacionService::class)->guardarItems($cotizacion, [
@@ -157,7 +157,7 @@ class SolicitarDespachoCotizacionTest extends TestCase
         $this->assertSame('2026-11-05', $solicitud->fresh()->fecha_promesa_entrega->format('Y-m-d'));
     }
 
-    public function test_solicitar_despacho_sin_fecha_prometida_en_la_cotizacion_no_falla(): void
+    public function test_no_permite_solicitar_despacho_sin_fecha_prometida(): void
     {
         $actor = $this->vendedor();
         $cliente = Cliente::factory()->create();
@@ -172,9 +172,43 @@ class SolicitarDespachoCotizacionTest extends TestCase
             ['tipo_item' => 'insumo', 'inventario_id' => $insumo->id, 'origen' => 'inventario', 'cantidad' => 1],
         ]);
 
+        try {
+            app(CotizacionService::class)->solicitarDespacho($cotizacion->fresh(), $actor, app(DespachoService::class));
+            $this->fail('Debió exigir la fecha prometida de entrega.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('fechaPromesaEntrega', $e->errors());
+        }
+
+        $this->assertNull($cotizacion->fresh()->solicitudDespacho);
+    }
+
+    public function test_la_fecha_prometida_solo_se_fija_con_la_cotizacion_aceptada_y_antes_del_despacho(): void
+    {
+        $actor = $this->vendedor();
+        $cliente = Cliente::factory()->create();
+        $enRevision = Cotizacion::factory()->create(['cliente_id' => $cliente->id]);
+
+        $this->expectException(ValidationException::class);
+        app(CotizacionService::class)->fijarFechaPromesa($enRevision, '2026-12-20');
+    }
+
+    public function test_fijar_fecha_prometida_permite_luego_solicitar_despacho(): void
+    {
+        $actor = $this->vendedor();
+        $cliente = Cliente::factory()->create();
+        $cotizacion = Cotizacion::factory()->create(['estado' => 'aceptada', 'cliente_id' => $cliente->id, 'fecha_promesa_entrega' => '2026-12-15']);
+        $insumo = Inventario::factory()->create();
+        app(CotizacionService::class)->guardarItems($cotizacion, [
+            ['tipo_item' => 'insumo', 'inventario_id' => $insumo->id, 'origen' => 'inventario', 'cantidad' => 1],
+        ]);
+
+        app(CotizacionService::class)->fijarFechaPromesa($cotizacion, '2026-12-20');
         $solicitud = app(CotizacionService::class)->solicitarDespacho($cotizacion->fresh(), $actor, app(DespachoService::class));
 
-        $this->assertNull($solicitud->fresh()->fecha_promesa_entrega);
+        $this->assertSame('2026-12-20', $solicitud->fresh()->fecha_promesa_entrega->format('Y-m-d'));
+
+        $this->expectException(ValidationException::class);
+        app(CotizacionService::class)->fijarFechaPromesa($cotizacion->fresh(), '2026-12-30');
     }
 
     public function test_si_la_cotizacion_ya_estaba_entregada_a_mano_no_falla_al_sincronizar(): void
@@ -182,7 +216,7 @@ class SolicitarDespachoCotizacionTest extends TestCase
         $vendedor = $this->vendedor();
         $almacen = $this->almacenista();
         $cliente = Cliente::factory()->create(['correo' => null]);
-        $cotizacion = Cotizacion::factory()->create(['estado' => 'aceptada', 'cliente_id' => $cliente->id]);
+        $cotizacion = Cotizacion::factory()->create(['estado' => 'aceptada', 'cliente_id' => $cliente->id, 'fecha_promesa_entrega' => '2026-12-15']);
         $insumo = Inventario::factory()->create(['costo_unitario' => 10000, 'stock_actual' => 50]);
 
         app(CotizacionService::class)->guardarItems($cotizacion, [

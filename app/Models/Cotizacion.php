@@ -17,9 +17,12 @@ class Cotizacion extends Model
     protected $fillable = [
         'numero',
         'sede',
+        'ticket',
+        'observacion',
         'cliente_id',
         'equipo_id',
         'fecha_promesa_entrega',
+        'direccion_entrega',
         'estado',
         'correo_original_referencia',
         'descuento_porcentaje',

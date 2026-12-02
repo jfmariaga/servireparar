@@ -47,14 +47,17 @@ class CotizacionService
     }
 
     /**
-     * El costo del ítem viene siempre del catálogo (servicio o inventario),
-     * salvo para insumos: si la línea trae `costo_unitario`, es un ajuste
-     * manual que solo afecta esta cotización (nunca el costo maestro del
-     * insumo en `inventario`). `origen` (solo insumos) decide si la línea
-     * sale del almacén (descuenta stock al generar el despacho) o es compra
-     * externa (no descuenta nada).
+     * Servicios: texto libre (`nombre`) con su precio (`costo_unitario`)
+     * escritos en la propia cotización. Por compatibilidad, si una línea trae
+     * `servicio_id` de la antigua maestra y no trae nombre/precio, se toman de
+     * ahí.
      *
-     * @param  array<int, array{tipo_item: string, servicio_id?: int|null, inventario_id?: int|null, origen?: string|null, costo_unitario?: float|string|null, cantidad: float}>  $items
+     * Insumos: salen de `inventario`; si la línea trae `costo_unitario` es un
+     * ajuste manual que solo afecta esta cotización (nunca el costo maestro).
+     * `origen` decide si sale del almacén (descuenta stock al generar el
+     * despacho) o es compra externa (no descuenta nada).
+     *
+     * @param  array<int, array{tipo_item: string, nombre?: string|null, servicio_id?: int|null, inventario_id?: int|null, origen?: string|null, descripcion?: string|null, costo_unitario?: float|string|null, cantidad: float}>  $items
      */
     public function guardarItems(Cotizacion $cotizacion, array $items): Cotizacion
     {
@@ -63,20 +66,30 @@ class CotizacionService
 
             foreach ($items as $item) {
                 $esInsumo = $item['tipo_item'] === 'insumo';
-                $catalogo = $esInsumo
-                    ? Inventario::findOrFail($item['inventario_id'])
-                    : Servicio::findOrFail($item['servicio_id']);
+                $costoManual = isset($item['costo_unitario']) && $item['costo_unitario'] !== '' && $item['costo_unitario'] !== null;
 
-                $costoUnitario = $esInsumo && isset($item['costo_unitario']) && $item['costo_unitario'] !== ''
-                    ? (float) $item['costo_unitario']
-                    : (float) $catalogo->costo_unitario;
+                if ($esInsumo) {
+                    $catalogo = Inventario::findOrFail($item['inventario_id']);
+                    $nombre = null;
+                    $costoUnitario = $costoManual ? (float) $item['costo_unitario'] : (float) $catalogo->costo_unitario;
+                } else {
+                    $legado = ! empty($item['servicio_id']) ? Servicio::find($item['servicio_id']) : null;
+                    $nombre = filled($item['nombre'] ?? null) ? trim($item['nombre']) : $legado?->nombre;
+                    $costoUnitario = $costoManual ? (float) $item['costo_unitario'] : (float) ($legado?->costo_unitario ?? 0);
+
+                    if (blank($nombre)) {
+                        throw ValidationException::withMessages(['items' => 'Cada servicio necesita un nombre.']);
+                    }
+                }
 
                 DetalleCotizacion::create([
                     'cotizacion_id' => $cotizacion->id,
                     'tipo_item' => $item['tipo_item'],
-                    'servicio_id' => $esInsumo ? null : $item['servicio_id'],
+                    'servicio_id' => $esInsumo ? null : ($legado?->id),
                     'inventario_id' => $esInsumo ? $item['inventario_id'] : null,
+                    'nombre' => $nombre,
                     'origen' => $esInsumo ? ($item['origen'] ?? 'inventario') : null,
+                    'descripcion' => filled($item['descripcion'] ?? null) ? trim($item['descripcion']) : null,
                     'cantidad' => $item['cantidad'],
                     'costo_unitario' => $costoUnitario,
                     'valor_total' => round($item['cantidad'] * $costoUnitario, 2),
@@ -90,7 +103,11 @@ class CotizacionService
     }
 
     /**
-     * @param  array{sede: string, descuento_porcentaje: float|string, fecha_promesa_entrega?: string|null}  $datos
+     * La fecha prometida de entrega ya no se captura aquí (se fija al aceptar
+     * la cotización con fijarFechaPromesa()); solo se actualiza si la clave
+     * viene explícitamente, para no borrarla al reabrir y volver a guardar.
+     *
+     * @param  array{sede: string, descuento_porcentaje: float|string, ticket?: string|null, observacion?: string|null, fecha_promesa_entrega?: string|null, direccion_entrega?: string|null}  $datos
      */
     public function guardarCabecera(Cotizacion $cotizacion, array $datos): Cotizacion
     {
@@ -104,12 +121,39 @@ class CotizacionService
                 ]);
             }
 
-            $cotizacion->update([
+            $cambios = [
                 'descuento_porcentaje' => $datos['descuento_porcentaje'],
-                'fecha_promesa_entrega' => $datos['fecha_promesa_entrega'] ?? null,
-            ]);
+                'ticket' => filled($datos['ticket'] ?? null) ? trim($datos['ticket']) : null,
+                'observacion' => filled($datos['observacion'] ?? null) ? trim($datos['observacion']) : null,
+                'direccion_entrega' => filled($datos['direccion_entrega'] ?? null) ? trim($datos['direccion_entrega']) : null,
+            ];
+
+            if (array_key_exists('fecha_promesa_entrega', $datos)) {
+                $cambios['fecha_promesa_entrega'] = $datos['fecha_promesa_entrega'] ?: null;
+            }
+
+            $cotizacion->update($cambios);
             $cotizacion->refresh()->recalcularTotal();
         });
+
+        return $cotizacion->fresh();
+    }
+
+    /**
+     * Fecha prometida de entrega: se registra una vez el cliente acepta (es
+     * cuando se conoce el compromiso real) y es requisito para solicitar el
+     * despacho, así toda entrega queda medible en el OTIF. No se puede
+     * cambiar después de generar el despacho, que ya copió la fecha.
+     */
+    public function fijarFechaPromesa(Cotizacion $cotizacion, string $fecha): Cotizacion
+    {
+        $this->exigirEstado($cotizacion, ['aceptada'], 'La fecha prometida de entrega se registra cuando la cotización está aceptada.');
+
+        if ($cotizacion->solicitudDespacho()->exists()) {
+            throw ValidationException::withMessages(['fechaPromesaEntrega' => 'El despacho ya fue solicitado con la fecha prometida; no se puede cambiar.']);
+        }
+
+        $cotizacion->update(['fecha_promesa_entrega' => $fecha]);
 
         return $cotizacion->fresh();
     }
@@ -290,6 +334,10 @@ class CotizacionService
 
         if (! $cotizacion->cliente_id) {
             throw ValidationException::withMessages(['cliente' => 'Asigna un cliente antes de solicitar el despacho.']);
+        }
+
+        if (! $cotizacion->fecha_promesa_entrega) {
+            throw ValidationException::withMessages(['fechaPromesaEntrega' => 'Registra la fecha prometida de entrega antes de solicitar el despacho (necesaria para el OTIF).']);
         }
 
         $lineasInsumo = $cotizacion->detalles->where('tipo_item', 'insumo');

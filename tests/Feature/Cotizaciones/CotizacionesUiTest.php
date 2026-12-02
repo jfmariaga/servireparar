@@ -45,34 +45,19 @@ class CotizacionesUiTest extends TestCase
             ->assertSee('BAQ-0001');
     }
 
-    public function test_servicios_maestra_crea_un_servicio(): void
-    {
-        $admin = $this->administrador();
-
-        Volt::actingAs($admin)->test('cotizaciones.servicios-maestra')
-            ->call('nueva')
-            ->set('nombre', 'Diagnóstico general')
-            ->set('costoUnitario', '50000')
-            ->call('guardar')
-            ->assertHasNoErrors();
-
-        $this->assertDatabaseHas('servicios', ['nombre' => 'Diagnóstico general']);
-    }
-
     public function test_gestionar_permite_construir_y_enviar_desde_la_ui(): void
     {
         Mail::fake();
         $admin = $this->administrador();
         $cliente = Cliente::factory()->create(['correo' => 'ui@cliente.test']);
         $cotizacion = Cotizacion::factory()->create(['cliente_id' => $cliente->id]);
-        $servicio = Servicio::factory()->create(['costo_unitario' => 40000]);
 
         $comp = Volt::actingAs($admin)->test('cotizaciones.gestionar', ['cotizacion' => $cotizacion]);
-        $comp->call('agregarItem')
-            ->set('items.0.tipo_item', 'servicio')
-            ->set('items.0.servicio_id', $servicio->id)
-            ->set('items.0.cantidad', 2)
-            ->call('guardarItems')
+        $comp->set('nuevo.tipo_item', 'servicio')
+            ->set('nuevo.nombre', 'Diagnóstico general')
+            ->set('nuevo.costo_unitario', 40000)
+            ->set('nuevo.cantidad', 2)
+            ->call('confirmarItem')
             ->assertHasNoErrors();
 
         $this->assertEquals(95200, $cotizacion->fresh()->total);

@@ -17,7 +17,9 @@ class DetalleCotizacion extends Model
         'tipo_item',
         'servicio_id',
         'inventario_id',
+        'nombre',
         'origen',
+        'descripcion',
         'cantidad',
         'costo_unitario',
         'valor_total',
@@ -50,7 +52,7 @@ class DetalleCotizacion extends Model
     public function nombreItem(): string
     {
         return $this->tipo_item === 'servicio'
-            ? (string) $this->servicio?->nombre
+            ? (string) ($this->nombre ?? $this->servicio?->nombre)
             : (string) $this->inventario?->nombre;
     }
 

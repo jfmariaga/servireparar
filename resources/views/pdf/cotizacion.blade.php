@@ -29,6 +29,7 @@ $logo = is_file($logoPath)
         .items th.num, .items td.num { text-align: center; width: 50px; }
         .items th.money, .items td.money { text-align: right; width: 110px; }
         .total-row td { font-weight: bold; }
+        .desc { font-size: 10px; color: #475569; margin-top: 2px; }
     </style>
 </head>
 <body>
@@ -42,6 +43,9 @@ $logo = is_file($logoPath)
             <div class="t">COTIZACIÓN</div>
             <div class="n">N° {{ $cotizacion->numero }}</div>
             <div class="muted">Fecha: {{ $cotizacion->created_at->format('d/m/Y') }}</div>
+            @if ($cotizacion->ticket)
+                <div class="muted">Ticket: {{ $cotizacion->ticket }}</div>
+            @endif
         </div>
     </div>
 
@@ -57,6 +61,11 @@ $logo = is_file($logoPath)
         <tr>
             <td class="k">E-mail:</td><td colspan="3">{{ $cli->correo ?? '—' }}</td>
         </tr>
+        @if ($cotizacion->direccion_entrega)
+            <tr>
+                <td class="k">Dir. entrega:</td><td colspan="3"><strong>{{ $cotizacion->direccion_entrega }}</strong></td>
+            </tr>
+        @endif
     </table>
 
     <table class="box items">
@@ -66,7 +75,12 @@ $logo = is_file($logoPath)
         <tbody>
         @forelse ($cotizacion->detalles as $d)
             <tr>
-                <td>{{ $d->nombreItem() }}</td>
+                <td>
+                    {{ $d->nombreItem() }}
+                    @if ($d->descripcion)
+                        <div class="desc">{!! nl2br(e($d->descripcion)) !!}</div>
+                    @endif
+                </td>
                 <td class="num">{{ $qty($d->cantidad) }}</td>
                 <td class="money">{{ \App\Support\Moneda::cop($d->costo_unitario) }}</td>
                 <td class="money">{{ \App\Support\Moneda::cop($d->valor_total) }}</td>
@@ -92,5 +106,12 @@ $logo = is_file($logoPath)
         </tr>
         </tbody>
     </table>
+
+    @if ($cotizacion->observacion)
+        <table class="box">
+            <tr><th>Observaciones</th></tr>
+            <tr><td>{!! nl2br(e($cotizacion->observacion)) !!}</td></tr>
+        </table>
+    @endif
 </body>
 </html>
