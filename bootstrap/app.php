@@ -28,6 +28,9 @@ $app = Application::configure(basePath: dirname(__DIR__))
         // dando 401 siempre. "*" confía en el reenvío de cualquier proxy
         // upstream, razonable aquí porque PHP-FPM no es accesible directo.
         $middleware->trustProxies(at: '*');
+
+        // App interna: ninguna respuesta debe aparecer en buscadores.
+        $middleware->append(\App\Http\Middleware\NoIndexMiddleware::class);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         //
