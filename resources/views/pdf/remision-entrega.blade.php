@@ -124,7 +124,7 @@
                 @endif
                 <div class="line" style="margin-left:20px;">
                     <strong>Recibe:</strong> {{ $rem->recibido_por_nombre ?? '—' }}<br>
-                    C.C. {{ $rem->recibido_por_documento ?? '—' }}
+                    C.C. / Cel. {{ $rem->recibido_por_documento ?? '—' }}
                 </div>
             </td>
         </tr>

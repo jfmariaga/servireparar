@@ -76,7 +76,7 @@ new #[Layout('components.layout', ['title' => 'Solicitud de despacho'])] class e
         ], [], [
             'entregadoPor' => 'nombre de quien entrega',
             'recibidoPorNombre' => 'nombre de quien recibe',
-            'recibidoPorDocumento' => 'documento de quien recibe',
+            'recibidoPorDocumento' => 'C.C. o celular de quien recibe',
             'notaEntrega' => 'nota de entrega',
             'firmaEntrega' => 'firma de quien entrega',
             'firma' => 'firma de quien recibe',
@@ -154,7 +154,7 @@ new #[Layout('components.layout', ['title' => 'Solicitud de despacho'])] class e
             'fotoFirmaFisica' => 'required|image|max:8192',
         ], [], [
             'recibidoPorNombre' => 'nombre de quien recibió',
-            'recibidoPorDocumento' => 'documento de quien recibió',
+            'recibidoPorDocumento' => 'C.C. o celular de quien recibió',
             'fotoFirmaFisica' => 'foto del papel firmado',
         ]);
 
@@ -353,8 +353,8 @@ new #[Layout('components.layout', ['title' => 'Solicitud de despacho'])] class e
                             @error('recibidoPorNombre') <span class="text-brand-red text-xs">{{ $message }}</span> @enderror
                         </div>
                         <div>
-                            <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Documento (C.C.) *</label>
-                            <input type="text" wire:model="recibidoPorDocumento" class="w-full border border-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 outline-none focus:border-brand-blue">
+                            <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">C.C. o celular *</label>
+                            <input type="text" wire:model="recibidoPorDocumento" maxlength="40" placeholder="Cédula o número de celular de quien recibe" class="w-full border border-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 outline-none focus:border-brand-blue">
                             @error('recibidoPorDocumento') <span class="text-brand-red text-xs">{{ $message }}</span> @enderror
                         </div>
                         <div class="sm:col-span-2">
@@ -440,8 +440,8 @@ new #[Layout('components.layout', ['title' => 'Solicitud de despacho'])] class e
                         @error('recibidoPorNombre') <span class="text-brand-red text-xs">{{ $message }}</span> @enderror
                     </div>
                     <div>
-                        <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Documento (C.C.) *</label>
-                        <input type="text" wire:model="recibidoPorDocumento" class="w-full border border-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 outline-none focus:border-brand-blue">
+                        <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">C.C. o celular *</label>
+                        <input type="text" wire:model="recibidoPorDocumento" maxlength="40" placeholder="Cédula o número de celular de quien recibe" class="w-full border border-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 outline-none focus:border-brand-blue">
                         @error('recibidoPorDocumento') <span class="text-brand-red text-xs">{{ $message }}</span> @enderror
                     </div>
                     <div class="sm:col-span-2">
