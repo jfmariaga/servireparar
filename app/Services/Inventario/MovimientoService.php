@@ -29,6 +29,10 @@ class MovimientoService
      * El costo del maestro (`Inventario::costo_unitario`) se actualiza solo como
      * referencia rápida del costo de la última entrada — `valorTotal()` NO lo usa,
      * usa la suma real de los lotes disponibles.
+     *
+     * `$origen` es `entrada_proveedor` salvo en la carga del inventario inicial
+     * (`inventario_inicial`, comando `inventario:importar-excel`), que crea el
+     * lote pero no es una compra.
      */
     public function entrada(
         Inventario $item,
@@ -38,8 +42,9 @@ class MovimientoService
         ?float $costoUnitario = null,
         ?string $motivo = null,
         ?string $referencia = null,
+        string $origen = 'entrada_proveedor',
     ): MovimientoInventario {
-        return DB::transaction(function () use ($item, $cantidad, $usuario, $proveedor, $costoUnitario, $motivo, $referencia) {
+        return DB::transaction(function () use ($item, $cantidad, $usuario, $proveedor, $costoUnitario, $motivo, $referencia, $origen) {
             $bloqueado = Inventario::whereKey($item->id)->lockForUpdate()->firstOrFail();
 
             $bloqueado->stock_actual = (float) $bloqueado->stock_actual + $cantidad;
@@ -61,7 +66,7 @@ class MovimientoService
                 'referencia' => $referencia,
                 'usuario_id' => $usuario->id,
                 'proveedor_id' => $proveedor?->id,
-                'origen' => 'entrada_proveedor',
+                'origen' => $origen,
             ]);
         });
     }

@@ -53,7 +53,7 @@ class CatalogoTest extends TestCase
         $this->assertSame('A-01-01', $item->ubicacion);
     }
 
-    public function test_rechaza_formato_de_ubicacion_invalido(): void
+    public function test_acepta_ubicacion_descriptiva_y_rechaza_la_demasiado_larga(): void
     {
         $categoria = CategoriaInventario::first();
 
@@ -61,8 +61,19 @@ class CatalogoTest extends TestCase
             ->test('inventario.catalogo')
             ->call('nuevo')
             ->set('categoriaId', $categoria->id)
-            ->set('nombre', 'Ítem con ubicación mala')
-            ->set('ubicacion', 'ubicacion-invalida')
+            ->set('nombre', 'Ítem en mesa')
+            ->set('ubicacion', 'MESA NEGRA NIVEL #1')
+            ->call('guardar')
+            ->assertHasNoErrors();
+
+        $this->assertSame('MESA NEGRA NIVEL #1', Inventario::where('nombre', 'Ítem en mesa')->value('ubicacion'));
+
+        Volt::actingAs($this->almacenista())
+            ->test('inventario.catalogo')
+            ->call('nuevo')
+            ->set('categoriaId', $categoria->id)
+            ->set('nombre', 'Ítem con ubicación eterna')
+            ->set('ubicacion', str_repeat('X', 101))
             ->call('guardar')
             ->assertHasErrors(['ubicacion']);
     }

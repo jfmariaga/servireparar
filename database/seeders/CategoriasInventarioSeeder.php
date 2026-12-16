@@ -25,6 +25,7 @@ class CategoriasInventarioSeeder extends Seeder
             'Insumos' => 'CON-',
             'EPP' => 'CON-',
             'Pinturas' => 'CON-',
+            'Químicos y Filtros' => 'CON-',
         ];
 
         foreach ($categorias as $nombre => $prefijo) {

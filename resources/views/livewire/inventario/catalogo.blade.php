@@ -145,11 +145,11 @@ new #[Layout('components.layout', ['title' => 'Inventario'])] class extends Comp
             'categoriaId' => 'required|exists:categorias_inventario,id',
             'nombre' => 'required|string|max:150',
             'tipo' => 'required|in:herramienta,consumible',
-            'ubicacion' => ['nullable', 'regex:/^[A-Za-z]-\d{2}-\d{2}$/'],
+            // Texto libre: el taller ubica por descripción ("MESA NEGRA NIVEL #1"),
+            // no con un código PASILLO-ESTANTE-NIVEL (carga del inventario real, 2026-12-10).
+            'ubicacion' => 'nullable|string|max:100',
             'unidadMedidaId' => 'nullable|exists:unidades_medida,id',
             'stockMinimo' => 'required|numeric|min:0',
-        ], [
-            'ubicacion.regex' => 'El formato debe ser PASILLO-ESTANTE-NIVEL, ej. A-01-01.',
         ]);
 
         $this->verificarUbicacion();
@@ -271,7 +271,7 @@ new #[Layout('components.layout', ['title' => 'Inventario'])] class extends Comp
                 </div>
                 <div>
                     <label class="block font-semibold text-slate-700 dark:text-slate-200 mb-1.5">Ubicación</label>
-                    <input type="text" wire:model.blur="ubicacion" wire:blur="verificarUbicacion" placeholder="A-01-01" class="w-full border border-slate-200 dark:border-slate-700 dark:bg-slate-800 rounded-lg px-3.5 py-2 outline-none focus:border-brand-blue">
+                    <input type="text" wire:model.blur="ubicacion" wire:blur="verificarUbicacion" placeholder="Ej. ESTANTE #2 NIVEL 3" class="w-full border border-slate-200 dark:border-slate-700 dark:bg-slate-800 rounded-lg px-3.5 py-2 outline-none focus:border-brand-blue">
                     @error('ubicacion') <span class="text-brand-red text-xs">{{ $message }}</span> @enderror
                 </div>
                 <div>
