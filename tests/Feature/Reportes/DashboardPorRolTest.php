@@ -55,7 +55,7 @@ class DashboardPorRolTest extends TestCase
             ->assertSee('Productividad del equipo');
     }
 
-    public function test_vendedor_sigue_viendo_el_mensaje_de_placeholder(): void
+    public function test_vendedor_ve_la_bienvenida_sin_indicadores(): void
     {
         $vendedor = User::factory()->create(['estado' => 'activo']);
         $vendedor->assignRole(RolPrioridad::Vendedor->value);
@@ -63,6 +63,6 @@ class DashboardPorRolTest extends TestCase
         Volt::actingAs($vendedor)
             ->test('dashboard')
             ->assertDontSee('Indicadores de operación')
-            ->assertSee('menú de navegación');
+            ->assertSee('Use el menú de la izquierda');
     }
 }

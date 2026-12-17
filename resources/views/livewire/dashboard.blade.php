@@ -70,8 +70,7 @@ new #[Layout('components.layout', ['title' => 'Inicio'])] class extends Componen
                 Rol(es): {{ auth()->user()->getRoleNames()->implode(', ') ?: 'Sin rol asignado' }}
             </p>
             <p class="text-sm text-slate-400 dark:text-slate-500 mt-4">
-                Los dashboards por rol con indicadores se implementan en un módulo posterior.
-                Por ahora usa el menú de navegación.
+                Use el menú de la izquierda para ir a sus módulos. Los pendientes aparecen con un número rojo en el menú y en la campana de notificaciones.
             </p>
         </div>
     @elseif (! $tecnico)
