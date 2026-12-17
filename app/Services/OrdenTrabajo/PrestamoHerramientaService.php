@@ -36,6 +36,28 @@ class PrestamoHerramientaService
             throw ValidationException::withMessages(['herramienta' => 'Solo se pueden pedir en préstamo ítems de tipo herramienta.']);
         }
 
+        if (in_array($herramienta->estado_herramienta, ['dañada', 'en_mantenimiento'], true)) {
+            throw ValidationException::withMessages([
+                'herramienta' => sprintf('«%s» está %s y no se puede pedir en préstamo.',
+                    $herramienta->nombre,
+                    str((string) $herramienta->estado_herramienta)->replace('_', ' '),
+                ),
+            ]);
+        }
+
+        if ($tarea && (int) $tarea->tecnico_id !== (int) $tecnico->id) {
+            throw ValidationException::withMessages(['tarea' => 'Solo puedes asociar el préstamo a una tarea tuya.']);
+        }
+
+        $yaPedida = PrestamoHerramienta::where('tecnico_id', $tecnico->id)
+            ->where('inventario_id', $herramienta->id)
+            ->where('estado', 'solicitada')
+            ->exists();
+
+        if ($yaPedida) {
+            throw ValidationException::withMessages(['herramienta' => 'Ya tienes una solicitud pendiente de esta herramienta.']);
+        }
+
         $prestamo = PrestamoHerramienta::create([
             'ot_id' => $tarea?->ot_id,
             'tecnico_id' => $tecnico->id,
@@ -184,6 +206,41 @@ class PrestamoHerramientaService
 
             return $prestamo->fresh();
         });
+    }
+
+    /**
+     * Bodega devuelve a servicio (o reclasifica) una herramienta que quedó
+     * dañada o en mantenimiento, p. ej. después de repararla. No toca préstamos
+     * (ya estaban cerrados) ni stock: deja un movimiento de devolución con el
+     * motivo para que quede la trazabilidad de quién y cuándo la cambió.
+     */
+    public function cambiarEstadoHerramienta(Inventario $herramienta, User $almacenista, string $nuevoEstado, ?string $nota = null): Inventario
+    {
+        if ($herramienta->tipo !== 'herramienta') {
+            throw ValidationException::withMessages(['herramienta' => 'Solo aplica a ítems de tipo herramienta.']);
+        }
+
+        $actual = (string) $herramienta->estado_herramienta;
+
+        if (! in_array($actual, ['dañada', 'en_mantenimiento'], true)) {
+            throw ValidationException::withMessages([
+                'herramienta' => sprintf('«%s» está %s; solo se cambia aquí una herramienta dañada o en mantenimiento.',
+                    $herramienta->nombre, str($actual)->replace('_', ' ')),
+            ]);
+        }
+
+        if (! in_array($nuevoEstado, self::ESTADOS_DEVOLUCION, true) || $nuevoEstado === $actual) {
+            throw ValidationException::withMessages(['herramienta' => 'Elige un estado distinto al actual.']);
+        }
+
+        $motivo = sprintf('Cambio de estado de herramienta: %s → %s.', str($actual)->replace('_', ' '), str($nuevoEstado)->replace('_', ' '));
+        if (filled($nota)) {
+            $motivo .= ' '.trim($nota);
+        }
+
+        $this->movimientos->devolucion($herramienta, $almacenista, $nuevoEstado, motivo: str($motivo)->limit(250)->toString());
+
+        return $herramienta->fresh();
     }
 
     private function asegurarEstado(PrestamoHerramienta $prestamo, string $esperado): void

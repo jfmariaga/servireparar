@@ -211,4 +211,28 @@ class GuardiasFlujoTest extends TestCase
         $this->assertSame('cancelada', $ot->fresh()->estado->slug);
         $this->assertSame('entregada', PrestamoHerramienta::first()->estado, 'El préstamo sigue vivo tras cancelar la OT.');
     }
+
+    public function test_cancelar_la_unica_tarea_en_curso_devuelve_la_ot_a_pendiente_no_a_planificacion(): void
+    {
+        $ot = $this->crearOt(tareas: 2);
+        $estados = app(EstadoOtService::class);
+        $estados->liberar($ot->fresh(['estado']), $this->jefeDeTaller());
+
+        $enCurso = $ot->tareas()->orderBy('id')->first();
+        $enCurso->update(['estado_tarea' => 'en_curso', 'fecha_inicio' => now()]);
+        $estados->recalcular($ot->fresh(), $this->jefeDeTaller());
+        $this->assertSame('en_curso', $ot->fresh()->estado->slug);
+
+        app(OrdenTrabajoService::class)->cancelarTarea($enCurso->fresh(), $this->jefeDeTaller(), 'Ya no se requiere');
+
+        $this->assertSame('pendiente', $ot->fresh()->estado->slug, 'Una OT ya liberada no vuelve a Planificación.');
+    }
+
+    public function test_una_ot_en_planificacion_sigue_en_planificacion_al_recalcular(): void
+    {
+        $ot = $this->crearOt(tareas: 2);
+        app(OrdenTrabajoService::class)->cancelarTarea($ot->tareas()->first(), $this->jefeDeTaller(), 'No aplica');
+
+        $this->assertSame('en_revision', $ot->fresh()->estado->slug);
+    }
 }

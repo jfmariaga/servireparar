@@ -12,6 +12,7 @@ use App\Services\OrdenTrabajo\PrestamoHerramientaService;
 use App\Services\OrdenTrabajo\SalidaEquipoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
+use Livewire\Volt\Volt;
 use Tests\TestCase;
 
 /**
@@ -88,7 +89,9 @@ class PrestamoHerramientaTest extends TestCase
     public function test_no_se_entrega_una_herramienta_no_disponible(): void
     {
         $tec = Tecnico::factory()->conSueldo()->create();
-        $prestamo = app(PrestamoHerramientaService::class)->solicitar($tec, $this->herramienta('en_mantenimiento'));
+        $tool = $this->herramienta();
+        $prestamo = app(PrestamoHerramientaService::class)->solicitar($tec, $tool);
+        $tool->update(['estado_herramienta' => 'en_mantenimiento']); // se dañó antes de entregarla
 
         $this->expectException(ValidationException::class);
         app(PrestamoHerramientaService::class)->entregar($prestamo->fresh(), $this->almacenista());
@@ -163,5 +166,97 @@ class PrestamoHerramientaTest extends TestCase
 
         $this->expectException(ValidationException::class);
         app(PrestamoHerramientaService::class)->solicitar($tec, $consumible);
+    }
+
+    private function tecnicoConUsuario(): Tecnico
+    {
+        $user = $this->usuarioConRol(RolPrioridad::Tecnico->value);
+
+        return Tecnico::factory()->conSueldo()->create(['usuario_id' => $user->id]);
+    }
+
+    public function test_el_tecnico_solicita_desde_la_pantalla_y_bodega_es_avisada(): void
+    {
+        $tec = $this->tecnicoConUsuario();
+        $tool = $this->herramienta();
+        $almacenista = $this->almacenista();
+
+        Volt::actingAs($tec->usuario)
+            ->test('inventario.prestamos-herramienta')
+            ->assertSee('Solicitar herramienta')
+            ->set('solicitarHerramientaId', $tool->id)
+            ->call('solicitar')
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseHas('ot_herramientas', ['tecnico_id' => $tec->id, 'inventario_id' => $tool->id, 'estado' => 'solicitada']);
+        $this->assertTrue($almacenista->fresh()->notifications()->exists());
+    }
+
+    public function test_el_tecnico_no_repite_una_solicitud_pendiente_ni_pide_una_herramienta_danada(): void
+    {
+        $tec = $this->tecnicoConUsuario();
+        $tool = $this->herramienta();
+        $svc = app(PrestamoHerramientaService::class);
+        $svc->solicitar($tec, $tool);
+
+        try {
+            $svc->solicitar($tec, $tool->fresh());
+            $this->fail('Debió bloquear la solicitud repetida.');
+        } catch (ValidationException) {
+        }
+
+        $this->expectException(ValidationException::class);
+        $svc->solicitar($tec, $this->herramienta('dañada'));
+    }
+
+    public function test_el_tecnico_solo_asocia_el_prestamo_a_una_tarea_suya(): void
+    {
+        $ot = $this->crearOt();
+        $otro = $this->tecnicoConUsuario();
+
+        $this->expectException(ValidationException::class);
+        app(PrestamoHerramientaService::class)->solicitar($otro, $this->herramienta(), $ot->tareas()->first());
+    }
+
+    public function test_bodega_vuelve_a_disponible_una_herramienta_danada(): void
+    {
+        $tool = $this->herramienta('dañada');
+        $almacenista = $this->almacenista();
+
+        Volt::actingAs($almacenista)
+            ->test('inventario.prestamos-herramienta')
+            ->assertSee('Herramientas fuera de servicio')
+            ->set('cambiandoHerramientaId', $tool->id)
+            ->set('nuevoEstadoHerramienta', 'disponible')
+            ->set('notaEstadoHerramienta', 'Reparada')
+            ->call('cambiarEstadoHerramienta')
+            ->assertHasNoErrors();
+
+        $this->assertSame('disponible', $tool->fresh()->estado_herramienta);
+        $this->assertDatabaseHas('movimientos_inventario', ['inventario_id' => $tool->id, 'tipo_mov' => 'devolucion', 'usuario_id' => $almacenista->id]);
+
+        // Ya se puede prestar de nuevo.
+        $prestamo = app(PrestamoHerramientaService::class)->prestar($this->tecnicoConUsuario(), $tool->fresh(), $almacenista);
+        $this->assertSame('entregada', $prestamo->estado);
+    }
+
+    public function test_no_se_cambia_por_aqui_una_herramienta_en_uso_o_disponible(): void
+    {
+        $this->expectException(ValidationException::class);
+        app(PrestamoHerramientaService::class)->cambiarEstadoHerramienta($this->herramienta('en_uso'), $this->almacenista(), 'disponible');
+    }
+
+    public function test_el_tecnico_no_puede_cambiar_el_estado_de_una_herramienta(): void
+    {
+        $tool = $this->herramienta('en_mantenimiento');
+
+        Volt::actingAs($this->tecnicoConUsuario()->usuario)
+            ->test('inventario.prestamos-herramienta')
+            ->assertDontSee('Herramientas fuera de servicio')
+            ->set('cambiandoHerramientaId', $tool->id)
+            ->call('cambiarEstadoHerramienta')
+            ->assertForbidden();
+
+        $this->assertSame('en_mantenimiento', $tool->fresh()->estado_herramienta);
     }
 }

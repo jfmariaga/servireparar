@@ -1410,15 +1410,13 @@ new #[Layout('components.layout', ['title' => 'Orden de trabajo'])] class extend
             @endunless
 
             {{-- Herramientas en préstamo del técnico (Phase 12 / D15). Solo lectura:
-                 quien las presta y las recibe de vuelta es Bodega, desde
-                 /inventario/prestamos-herramienta — el técnico ya no las solicita aquí. --}}
+                 el técnico las solicita y Bodega las entrega / recibe desde
+                 /inventario/prestamos-herramienta (enlace de este bloque). --}}
             @if ($tecnicoActual)
                 <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 flex flex-col gap-3 text-sm">
                     <div class="flex items-center justify-between">
                         <h2 class="font-bold text-sm">Mis herramientas en préstamo</h2>
-                        @unless ($vistaTecnico)
-                            <a href="{{ route('prestamos-herramienta') }}" wire:navigate class="text-[11px] font-semibold text-brand-blue hover:underline">Ver todo →</a>
-                        @endunless
+                        <a href="{{ route('prestamos-herramienta') }}" wire:navigate class="text-[11px] font-semibold text-brand-blue hover:underline">{{ $vistaTecnico ? 'Solicitar herramienta →' : 'Ver todo →' }}</a>
                     </div>
                     @forelse ($misPrestamos as $p)
                         <div wire:key="prh-{{ $p->id }}" class="flex items-center justify-between gap-2 border-b border-slate-50 dark:border-slate-800/60 pb-2 last:border-0">

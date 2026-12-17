@@ -156,8 +156,11 @@ class EstadoOtService
             return EstadoOt::EN_CURSO;
         }
 
-        // Ninguna tarea iniciada: conserva "pendiente" si ya se planificó, si no "en revisión".
-        return $ot->estaEnEstado(EstadoOt::PENDIENTE) ? EstadoOt::PENDIENTE : EstadoOt::EN_REVISION;
+        // Ninguna tarea iniciada: si la OT sigue en Planificación se queda ahí; si
+        // ya fue liberada (Pendiente, En curso o Finalizada) vuelve a "Pendiente"
+        // — p. ej. al cancelar la única tarea que estaba en curso. Una OT liberada
+        // nunca regresa a Planificación por un recálculo.
+        return $ot->estaEnEstado(EstadoOt::EN_REVISION) ? EstadoOt::EN_REVISION : EstadoOt::PENDIENTE;
     }
 
     private function transicionar(OrdenTrabajo $ot, string $slug, ?User $actor, string $descripcion): OrdenTrabajo

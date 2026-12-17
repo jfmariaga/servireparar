@@ -1,6 +1,7 @@
 <?php
 
 use App\Livewire\Concerns\Notifies;
+use App\Models\DetalleOt;
 use App\Models\Inventario;
 use App\Models\PrestamoHerramienta;
 use App\Models\Tecnico;
@@ -26,6 +27,15 @@ new #[Layout('components.layout', ['title' => 'Préstamos de herramienta'])] cla
     // Prestar directamente (el Almacenista elige técnico + herramienta, sin que el técnico la pida antes)
     public ?int $prestarTecnicoId = null;
     public ?int $prestarHerramientaId = null;
+
+    // El técnico pide una herramienta (Bodega la entrega o la rechaza)
+    public ?int $solicitarHerramientaId = null;
+    public ?int $solicitarTareaId = null;
+
+    // Bodega devuelve a servicio una herramienta dañada o en mantenimiento
+    public ?int $cambiandoHerramientaId = null;
+    public string $nuevoEstadoHerramienta = 'disponible';
+    public string $notaEstadoHerramienta = '';
 
     public function mount(): void
     {
@@ -58,6 +68,12 @@ new #[Layout('components.layout', ['title' => 'Préstamos de herramienta'])] cla
         return Gate::allows('attend-ot-insumo');
     }
 
+    /** Puede pedir herramientas quien tiene ficha de técnico y permiso de ejecutar OT. */
+    private function puedeSolicitar(): bool
+    {
+        return Gate::allows('execute-ot') && auth()->user()->tecnico !== null;
+    }
+
     public function with(): array
     {
         $base = fn () => PrestamoHerramienta::with([
@@ -69,8 +85,26 @@ new #[Layout('components.layout', ['title' => 'Préstamos de herramienta'])] cla
         $soloMis = $this->soloMisPrestamos();
         $miTecnicoId = auth()->user()->tecnico?->id;
 
+        $puedeSolicitar = $this->puedeSolicitar();
+
         return [
             'puedeAtender' => $this->puedeAtender(),
+            'puedeSolicitar' => $puedeSolicitar,
+            'herramientasParaSolicitar' => $puedeSolicitar
+                ? Inventario::activos()->where('tipo', 'herramienta')->whereIn('estado_herramienta', ['disponible', 'en_uso'])
+                    ->orderBy('nombre')->get(['id', 'nombre', 'codigo', 'estado_herramienta'])
+                : collect(),
+            'misTareas' => $puedeSolicitar
+                ? DetalleOt::where('tecnico_id', $miTecnicoId)
+                    ->whereIn('estado_tarea', ['pendiente', 'en_curso'])
+                    ->whereHas('ordenTrabajo.estado', fn ($q) => $q->where('es_terminal', false))
+                    ->with('ordenTrabajo:id,numero_ot')
+                    ->latest('id')->get(['id', 'ot_id', 'descripcion'])
+                : collect(),
+            'herramientasFueraServicio' => $this->puedeAtender()
+                ? Inventario::activos()->where('tipo', 'herramienta')->whereIn('estado_herramienta', ['dañada', 'en_mantenimiento'])
+                    ->orderBy('nombre')->get(['id', 'nombre', 'codigo', 'estado_herramienta'])
+                : collect(),
             'soloMis' => $soloMis,
             'tecnicosActivos' => $this->puedeAtender()
                 ? Tecnico::disponibles()->with('usuario:id,name')->get()
@@ -115,6 +149,56 @@ new #[Layout('components.layout', ['title' => 'Préstamos de herramienta'])] cla
 
         $this->reset('prestarTecnicoId', 'prestarHerramientaId');
         $this->notifySuccess('Herramienta prestada.');
+    }
+
+    public function solicitar(PrestamoHerramientaService $svc): void
+    {
+        abort_unless($this->puedeSolicitar(), 403);
+        $datos = $this->validate([
+            'solicitarHerramientaId' => 'required|exists:inventario,id',
+            'solicitarTareaId' => 'nullable|exists:detalle_ot,id',
+        ], [], ['solicitarHerramientaId' => 'herramienta', 'solicitarTareaId' => 'tarea']);
+
+        $tecnico = auth()->user()->tecnico;
+        $tarea = $datos['solicitarTareaId'] ? DetalleOt::findOrFail($datos['solicitarTareaId']) : null;
+
+        try {
+            $svc->solicitar($tecnico, Inventario::findOrFail($datos['solicitarHerramientaId']), $tarea);
+        } catch (ValidationException $e) {
+            $this->notifyError(collect($e->errors())->flatten()->first() ?? $e->getMessage());
+
+            return;
+        }
+
+        $this->reset('solicitarHerramientaId', 'solicitarTareaId');
+        $this->estado = 'solicitada';
+        $this->notifySuccess('Solicitud enviada a Bodega.');
+    }
+
+    public function cambiarEstadoHerramienta(PrestamoHerramientaService $svc): void
+    {
+        Gate::authorize('attend-ot-insumo');
+        $this->validate([
+            'nuevoEstadoHerramienta' => 'required|in:disponible,dañada,en_mantenimiento',
+            'notaEstadoHerramienta' => 'nullable|string|max:150',
+        ], [], ['nuevoEstadoHerramienta' => 'estado', 'notaEstadoHerramienta' => 'nota']);
+
+        try {
+            $h = $svc->cambiarEstadoHerramienta(
+                Inventario::findOrFail($this->cambiandoHerramientaId),
+                auth()->user(),
+                $this->nuevoEstadoHerramienta,
+                $this->notaEstadoHerramienta ?: null,
+            );
+        } catch (ValidationException $e) {
+            $this->notifyError(collect($e->errors())->flatten()->first() ?? $e->getMessage());
+
+            return;
+        }
+
+        $this->reset('cambiandoHerramientaId', 'notaEstadoHerramienta');
+        $this->nuevoEstadoHerramienta = 'disponible';
+        $this->notifySuccess('«'.$h->nombre.'» ahora está '.str_replace('_', ' ', $h->estado_herramienta).'.');
     }
 
     public function entregar(int $id, PrestamoHerramientaService $svc): void
@@ -167,7 +251,7 @@ new #[Layout('components.layout', ['title' => 'Préstamos de herramienta'])] cla
 
     <div class="flex flex-wrap items-center gap-3">
         <h1 class="text-lg font-bold font-display">Préstamos de herramienta</h1>
-        <p class="text-sm text-slate-400">Bodega presta la herramienta directamente al técnico y registra la devolución al recibirla.</p>
+        <p class="text-sm text-slate-400">El técnico solicita la herramienta (o Bodega la presta directamente); Bodega la entrega y registra la devolución al recibirla.</p>
     </div>
 
     @if ($puedeAtender)
@@ -187,6 +271,61 @@ new #[Layout('components.layout', ['title' => 'Préstamos de herramienta'])] cla
                     @error('prestarHerramientaId') <x-slot:error>{{ $message }}</x-slot:error> @enderror
                 </x-field>
                 <button wire:click="prestar" class="h-11 mt-auto px-5 rounded-xl bg-brand-blue hover:bg-brand-blue-dark text-white text-[12.5px] font-semibold shrink-0">Prestar</button>
+            </div>
+        </div>
+    @endif
+
+    @if ($puedeSolicitar)
+        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col gap-3">
+            <h2 class="font-bold text-sm">Solicitar herramienta</h2>
+            <p class="text-xs text-slate-400 -mt-2">Bodega recibe el aviso y te la entrega o rechaza. Si la herramienta está en uso, la entregan cuando la devuelvan.</p>
+            <div class="flex flex-col sm:flex-row sm:items-start gap-3">
+                <x-field label="Herramienta" class="flex-1">
+                    <x-select wire:model="solicitarHerramientaId" :reset-key="'sol-herr'">
+                        @foreach ($herramientasParaSolicitar as $h)<option value="{{ $h->id }}">{{ $h->nombre }} ({{ $h->codigo }}){{ $h->estado_herramienta === 'en_uso' ? ' — en uso' : '' }}</option>@endforeach
+                    </x-select>
+                    @error('solicitarHerramientaId') <x-slot:error>{{ $message }}</x-slot:error> @enderror
+                </x-field>
+                <x-field label="Para la tarea (opcional)" class="flex-1">
+                    <x-select wire:model="solicitarTareaId" :reset-key="'sol-tarea'">
+                        @foreach ($misTareas as $ta)<option value="{{ $ta->id }}">{{ $ta->ordenTrabajo?->numero_ot }} — {{ str($ta->descripcion)->limit(50) }}</option>@endforeach
+                    </x-select>
+                    @error('solicitarTareaId') <x-slot:error>{{ $message }}</x-slot:error> @enderror
+                </x-field>
+                <button wire:click="solicitar" class="h-11 mt-auto px-5 rounded-xl bg-brand-blue hover:bg-brand-blue-dark text-white text-[12.5px] font-semibold shrink-0">Solicitar</button>
+            </div>
+        </div>
+    @endif
+
+    @if ($puedeAtender && $herramientasFueraServicio->isNotEmpty())
+        <div class="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-900/50 rounded-2xl p-5 flex flex-col gap-3">
+            <h2 class="font-bold text-sm">Herramientas fuera de servicio</h2>
+            <p class="text-xs text-slate-400 -mt-2">Dañadas o en mantenimiento: no se pueden prestar. Cuando estén reparadas, márcalas como disponibles.</p>
+            <div class="divide-y divide-slate-100 dark:divide-slate-800">
+                @foreach ($herramientasFueraServicio as $h)
+                    <div wire:key="fs-{{ $h->id }}" class="py-2.5 flex flex-col sm:flex-row sm:items-center gap-2 text-[13px]">
+                        <div class="flex-1">
+                            {{ $h->nombre }} <span class="text-xs text-slate-400">({{ $h->codigo }})</span>
+                            <span class="ml-1 inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold {{ $h->estado_herramienta === 'dañada' ? 'bg-red-100 text-brand-red dark:bg-red-900/30' : 'bg-slate-100 dark:bg-slate-800' }}">{{ ucfirst(str_replace('_', ' ', $h->estado_herramienta)) }}</span>
+                        </div>
+                        @if ($cambiandoHerramientaId === $h->id)
+                            <div class="flex flex-wrap items-center gap-2">
+                                <div class="w-44">
+                                    <x-select wire:model="nuevoEstadoHerramienta" :placeholder="null">
+                                        <option value="disponible">Disponible</option>
+                                        @if ($h->estado_herramienta !== 'dañada')<option value="dañada">Dañada</option>@endif
+                                        @if ($h->estado_herramienta !== 'en_mantenimiento')<option value="en_mantenimiento">En mantenimiento</option>@endif
+                                    </x-select>
+                                </div>
+                                <input type="text" wire:model="notaEstadoHerramienta" placeholder="Nota (opcional)" class="h-9 w-48 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 px-3 text-xs outline-none focus:border-brand-blue focus:ring-4 focus:ring-brand-blue/10">
+                                <button wire:click="cambiarEstadoHerramienta" class="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700">Confirmar</button>
+                                <button wire:click="$set('cambiandoHerramientaId', null)" class="text-[11px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700">Cancelar</button>
+                            </div>
+                        @else
+                            <button wire:click="$set('cambiandoHerramientaId', {{ $h->id }})" class="text-[12px] font-semibold px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 self-start">Cambiar estado</button>
+                        @endif
+                    </div>
+                @endforeach
             </div>
         </div>
     @endif
