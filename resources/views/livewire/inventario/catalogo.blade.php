@@ -3,6 +3,7 @@
 use App\Livewire\Concerns\Notifies;
 use App\Models\CategoriaInventario;
 use App\Models\Inventario;
+use App\Models\MovimientoInventario;
 use App\Models\UnidadMedida;
 use App\Services\Inventario\CodigoInternoService;
 use App\Services\Reportes\ExcelExportService;
@@ -30,6 +31,7 @@ new #[Layout('components.layout', ['title' => 'Inventario'])] class extends Comp
     public string $ubicacion = '';
     public ?int $unidadMedidaId = null;
     public string $stockMinimo = '0';
+    public string $costoUnitario = '';
 
     public string $advertenciaUbicacion = '';
 
@@ -99,7 +101,7 @@ new #[Layout('components.layout', ['title' => 'Inventario'])] class extends Comp
     public function nuevo(): void
     {
         Gate::authorize('create', Inventario::class);
-        $this->reset(['categoriaId', 'nombre', 'ubicacion', 'unidadMedidaId', 'editandoId', 'advertenciaUbicacion']);
+        $this->reset(['categoriaId', 'nombre', 'ubicacion', 'unidadMedidaId', 'editandoId', 'advertenciaUbicacion', 'costoUnitario']);
         $this->tipo = 'consumible';
         $this->stockMinimo = '0';
         $this->mostrarForm = true;
@@ -116,6 +118,7 @@ new #[Layout('components.layout', ['title' => 'Inventario'])] class extends Comp
         $this->ubicacion = (string) $item->ubicacion;
         $this->unidadMedidaId = $item->unidad_medida_id;
         $this->stockMinimo = (string) $item->stock_minimo;
+        $this->costoUnitario = $item->costo_unitario !== null ? (string) (float) $item->costo_unitario : '';
         $this->advertenciaUbicacion = '';
         $this->mostrarForm = true;
     }
@@ -150,7 +153,9 @@ new #[Layout('components.layout', ['title' => 'Inventario'])] class extends Comp
             'ubicacion' => 'nullable|string|max:100',
             'unidadMedidaId' => 'nullable|exists:unidades_medida,id',
             'stockMinimo' => 'required|numeric|min:0',
+            'costoUnitario' => 'nullable|numeric|min:0',
         ]);
+        $costo = $datos['costoUnitario'] !== null && $datos['costoUnitario'] !== '' ? round((float) $datos['costoUnitario'], 2) : null;
 
         $this->verificarUbicacion();
 
@@ -163,7 +168,18 @@ new #[Layout('components.layout', ['title' => 'Inventario'])] class extends Comp
                 'ubicacion' => $datos['ubicacion'] ?: null,
                 'unidad_medida_id' => $datos['unidadMedidaId'],
                 'stock_minimo' => $datos['stockMinimo'],
+                'costo_unitario' => $costo ?? $item->costo_unitario,
             ]);
+
+            // Los lotes de entrada que llegaron sin costo (p. ej. la carga inicial del
+            // inventario) toman este costo, para que el valor del inventario y el costeo
+            // de las OT lo reflejen. Los lotes con costo de una compra real no se tocan.
+            if ($costo !== null) {
+                MovimientoInventario::where('inventario_id', $item->id)
+                    ->where('tipo_mov', 'entrada')
+                    ->whereNull('costo_unitario')
+                    ->update(['costo_unitario' => $costo]);
+            }
         } else {
             $categoria = CategoriaInventario::findOrFail($datos['categoriaId']);
             $codigo = (new CodigoInternoService())->generar($categoria);
@@ -178,6 +194,7 @@ new #[Layout('components.layout', ['title' => 'Inventario'])] class extends Comp
                 'unidad_medida_id' => $datos['unidadMedidaId'],
                 'stock_actual' => 0,
                 'stock_minimo' => $datos['stockMinimo'],
+                'costo_unitario' => $costo,
                 'estado_herramienta' => $datos['tipo'] === 'herramienta' ? 'disponible' : null,
                 'activo' => true,
             ]);
@@ -286,6 +303,12 @@ new #[Layout('components.layout', ['title' => 'Inventario'])] class extends Comp
                 <div>
                     <label class="block font-semibold text-slate-700 dark:text-slate-200 mb-1.5">Stock mínimo</label>
                     <input type="number" step="0.01" min="0" wire:model="stockMinimo" class="w-full border border-slate-200 dark:border-slate-700 dark:bg-slate-800 rounded-lg px-3.5 py-2 outline-none focus:border-brand-blue">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-700 dark:text-slate-200 mb-1.5">Costo unitario</label>
+                    <input type="number" step="0.01" min="0" wire:model="costoUnitario" placeholder="Opcional" class="w-full border border-slate-200 dark:border-slate-700 dark:bg-slate-800 rounded-lg px-3.5 py-2 outline-none focus:border-brand-blue">
+                    @error('costoUnitario') <span class="text-brand-red text-xs">{{ $message }}</span> @enderror
+                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Costo de referencia. Se aplica también a las existencias que no tenían costo; las compras ya costeadas no cambian.</p>
                 </div>
             </div>
 
