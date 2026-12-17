@@ -178,9 +178,11 @@ new #[Layout('components.layout', ['title' => 'Solicitudes de inventario'])] cla
     @include('partials.inventario-tabs')
 
     <div class="flex items-center justify-end gap-2">
-        <x-icon-button wire:click="nuevaEntrada" title="Registrar entrada">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
-        </x-icon-button>
+        <button type="button" wire:click="nuevaEntrada"
+                class="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white text-[13.5px] font-semibold px-4 py-2.5 rounded-lg transition shrink-0">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" class="shrink-0"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+            Entrada de mercancía
+        </button>
         <x-btn-nuevo wire:click="nuevaSolicitud" label="Solicitud de insumo" />
     </div>
 
