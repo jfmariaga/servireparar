@@ -103,9 +103,13 @@ new #[Layout('components.layout', ['title' => 'Solicitud de despacho'])] class e
         $this->solicitud->refresh();
         $this->reset(['firma', 'firmaEntrega', 'entregaCompleta']);
 
-        $this->notifySuccess($correoEnviado
-            ? 'Entrega confirmada. Copia de la remisión enviada a '.$this->solicitud->cliente->correo.'.'
-            : 'Entrega confirmada. El cliente no tiene correo registrado: no se envió copia.');
+        if ($correoEnviado) {
+            $this->notifySuccess('Entrega confirmada. Copia de la remisión enviada a '.$this->solicitud->cliente->correo.'.');
+        } elseif ($this->solicitud->cliente->correosArray() !== []) {
+            $this->notifyError('Entrega confirmada, pero no se pudo enviar la copia por correo al cliente. Descargue el PDF y envíelo manualmente.');
+        } else {
+            $this->notifySuccess('Entrega confirmada. El cliente no tiene correo registrado: no se envió copia.');
+        }
     }
 
     public function confirmarSalidaMensajero(DespachoService $despachos): void
@@ -178,9 +182,13 @@ new #[Layout('components.layout', ['title' => 'Solicitud de despacho'])] class e
         $this->solicitud->refresh();
         $this->reset(['recibidoPorNombre', 'recibidoPorDocumento', 'fotoFirmaFisica', 'entregaCompleta']);
 
-        $this->notifySuccess($correoEnviado
-            ? 'Firma física registrada. Copia de la remisión enviada a '.$this->solicitud->cliente->correo.'.'
-            : 'Firma física registrada. El cliente no tiene correo registrado: no se envió copia.');
+        if ($correoEnviado) {
+            $this->notifySuccess('Firma física registrada. Copia de la remisión enviada a '.$this->solicitud->cliente->correo.'.');
+        } elseif ($this->solicitud->cliente->correosArray() !== []) {
+            $this->notifyError('Firma física registrada, pero no se pudo enviar la copia por correo al cliente. Descargue el PDF y envíelo manualmente.');
+        } else {
+            $this->notifySuccess('Firma física registrada. El cliente no tiene correo registrado: no se envió copia.');
+        }
     }
 
     public function anular(DespachoService $despachos): void

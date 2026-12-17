@@ -20,6 +20,12 @@ class ImapPollingProveedorCorreo implements ProveedorCorreoEntrante
     {
         $config = config('services.correo_cotizaciones');
 
+        // Sin cuenta IMAP configurada no hay nada que leer (evita un error cada
+        // vez que el scheduler corre cotizaciones:procesar-correo).
+        if (blank($config['host'] ?? null)) {
+            return [];
+        }
+
         $client = (new ClientManager())->make([
             'host' => $config['host'],
             'port' => $config['port'],

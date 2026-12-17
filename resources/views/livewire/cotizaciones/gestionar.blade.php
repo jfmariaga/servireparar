@@ -356,7 +356,14 @@ new #[Layout('components.layout', ['title' => 'Cotización'])] class extends Com
 
     public function enviar(): void
     {
-        app(CotizacionService::class)->enviar($this->cotizacion, auth()->user());
+        try {
+            app(CotizacionService::class)->enviar($this->cotizacion, auth()->user());
+        } catch (\Symfony\Component\Mailer\Exception\TransportExceptionInterface $e) {
+            report($e);
+            $this->notifyError('No se pudo enviar el correo al cliente. La cotización sigue en revisión: intente de nuevo más tarde.');
+
+            return;
+        }
         $this->cotizacion->refresh();
         $this->notifySuccess('Cotización enviada al cliente.');
     }

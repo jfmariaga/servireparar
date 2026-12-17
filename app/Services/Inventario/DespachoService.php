@@ -295,7 +295,8 @@ class DespachoService
 
     /**
      * Envía la copia PDF de la remisión al correo del cliente, si tiene uno.
-     * Un fallo de correo no revierte la entrega ya confirmada.
+     * Un fallo de correo no revierte la entrega ya confirmada: se registra en el
+     * log y se devuelve false (la pantalla avisa que la copia no salió).
      */
     private function enviarCopiaAlCliente(SolicitudDespacho $solicitud): bool
     {
@@ -305,7 +306,13 @@ class DespachoService
             return false;
         }
 
-        Mail::to($correos)->send(new RemisionEntregada($solicitud));
+        try {
+            Mail::to($correos)->send(new RemisionEntregada($solicitud));
+        } catch (\Throwable $e) {
+            report($e);
+
+            return false;
+        }
 
         $solicitud->remision->update(['enviada_al_cliente_en' => now()]);
 

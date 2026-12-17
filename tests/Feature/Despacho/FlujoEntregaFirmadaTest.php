@@ -197,4 +197,27 @@ class FlujoEntregaFirmadaTest extends TestCase
 
         $this->assertFalse($solicitud2->fresh()->entrega_completa);
     }
+
+    public function test_si_falla_el_correo_la_entrega_queda_confirmada_y_devuelve_false(): void
+    {
+        $despachos = app(DespachoService::class);
+        $cliente = Cliente::factory()->create(['correo' => 'compras@cliente.test']);
+        $item = Inventario::factory()->create(['tipo' => 'consumible', 'stock_actual' => 0]);
+        app(MovimientoService::class)->entrada($item, 5, $this->almacenista(), costoUnitario: 100);
+
+        $solicitud = $despachos->crear($this->vendedor(), $cliente->id, null, [
+            ['origen' => 'inventario', 'inventario_id' => $item->id, 'descripcion' => '', 'cantidad' => '2', 'proveedor_externo' => '', 'costo_compra_externa' => ''],
+        ]);
+        $almacen = $this->almacenista();
+        $despachos->recibir($solicitud, $almacen);
+        $despachos->generarRemision($solicitud, $almacen);
+
+        Mail::shouldReceive('to')->andThrow(new \RuntimeException('SMTP caído'));
+
+        $correoEnviado = $despachos->confirmarEntrega($solicitud, $almacen, 'Juan', '1', $this->firmaDummy(), null, null, $this->firmaDummy());
+
+        $this->assertFalse($correoEnviado);
+        $this->assertSame('entregada', $solicitud->fresh()->estado);
+        $this->assertEquals(3, (float) $item->fresh()->stock_actual);
+    }
 }
